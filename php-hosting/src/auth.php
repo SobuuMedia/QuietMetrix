@@ -163,6 +163,25 @@ function sessionCanReadAnalytics(array $session): bool {
     return true;
 }
 
+/** Only an active admin's explicit account opt-in extends its analytics-read PATs. */
+function sessionCanManageAnalytics(array $session): bool {
+    if (isset($session['scopes'])) {
+        return ($session['mcpAdminEnabled'] ?? false) === true && sessionCanReadAnalytics($session);
+    }
+    return in_array($session['role'] ?? '', ['admin', 'developer'], true);
+}
+
+/** Create/edit only: existing project ACLs remain in force; PATs never gain a global admin role. */
+function requireAnalyticsManagementAccess(string $projectId): array {
+    $session = requireSessionOrToken();
+    if (!sessionCanManageAnalytics($session)) {
+        errorResponse(403, 'forbidden', 'Analytics management requires an admin/developer session or enabled MCP admin access');
+        exit;
+    }
+    requireProjectAccess($session, $projectId);
+    return $session;
+}
+
 /**
  * Asserts the caller (dashboard session or PAT) can read analytics for [projectId].
  * Combines the analytics:read scope check with the existing owner/member/admin gate, since
@@ -205,9 +224,10 @@ function validateCurrentSession(array $payload): array {
 /** Database-owned organization metadata applies to sessions and scoped tokens alike. */
 function cloudMode(): bool { return strtolower(getenv('QM_PROFILE') ?: 'selfhost') === 'cloud'; }
 function attachTenantScope(array $session): array {
-    $q = getDb()->prepare('SELECT tenant_id, platform_operator, status, plan_id, role FROM users WHERE id=?');
+    $q = getDb()->prepare('SELECT tenant_id, platform_operator, status, plan_id, role, mcp_admin_enabled FROM users WHERE id=?');
     $q->execute([$session['sub']]); $user = $q->fetch();
     if (!$user || $user['status'] !== 'active') { errorResponse(401, 'unauthorized', 'Account unavailable'); exit; }
+    $session['mcpAdminEnabled'] = $user['role'] === 'admin' && (bool)$user['mcp_admin_enabled'];
     $session['tenantId'] = $user['tenant_id'];
     $session['planId'] = $user['plan_id'];
     $session['platformOperator'] = (bool)$user['platform_operator'];

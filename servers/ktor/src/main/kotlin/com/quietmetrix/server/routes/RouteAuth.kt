@@ -36,7 +36,7 @@ sealed class ApiPrincipal {
     abstract val userId: Long
 
     data class Session(override val userId: Long, val role: String) : ApiPrincipal()
-    data class Token(override val userId: Long, val scopes: Set<String>) : ApiPrincipal()
+    data class Token(override val userId: Long, val scopes: Set<String>, val mcpAdminEnabled: Boolean = false) : ApiPrincipal()
 }
 
 /** True only for an admin dashboard session — a PAT is never treated as admin. */
@@ -58,6 +58,12 @@ fun ApiPrincipal.canReadProjects(): Boolean = when (this) {
 fun ApiPrincipal.canReadAnalytics(): Boolean = when (this) {
     is ApiPrincipal.Session -> true
     is ApiPrincipal.Token -> TokenScopes.ANALYTICS_READ in scopes
+}
+
+/** Opt-in grants analytics configuration writes only; a PAT never becomes a global admin. */
+fun ApiPrincipal.canManageAnalytics(): Boolean = when (this) {
+    is ApiPrincipal.Session -> role in setOf("admin", "developer")
+    is ApiPrincipal.Token -> mcpAdminEnabled && TokenScopes.ANALYTICS_READ in scopes
 }
 
 /**
@@ -85,7 +91,10 @@ fun resolveApiPrincipal(
         val user = users.findById(validated.userId) ?: return null
         if (user["status"] != "active") return null
         val scopes = if (user["role"] == "admin") validated.scopes else validated.scopes - TokenScopes.PROJECTS_CREATE
-        return ApiPrincipal.Token(validated.userId, scopes)
+        return ApiPrincipal.Token(
+            validated.userId, scopes,
+            mcpAdminEnabled = user["role"] == "admin" && user["mcpAdminEnabled"] == true,
+        )
     }
 
     return try {

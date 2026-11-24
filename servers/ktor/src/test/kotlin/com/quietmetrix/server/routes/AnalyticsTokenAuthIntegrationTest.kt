@@ -352,7 +352,7 @@ class AnalyticsTokenAuthIntegrationTest {
     }
 
     @Test
-    fun `a PAT can never reach funnel write endpoints regardless of scope`() = testApplication {
+    fun `a PAT without MCP opt in cannot reach funnel write endpoints`() = testApplication {
         val config = testConfig()
         val db = freshDb("analytics_auth9")
         val userId = UserRepository(db).create("admin@test.com", "password")
@@ -373,8 +373,8 @@ class AnalyticsTokenAuthIntegrationTest {
                 )
             )
         }
-        // Not a JWTPrincipal -> the auth-jwt provider inside FunnelRoutes' write block rejects it.
-        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        // Authentication succeeds, but the account has not delegated management.
+        assertEquals(HttpStatusCode.Forbidden, response.status)
     }
 
     @Test

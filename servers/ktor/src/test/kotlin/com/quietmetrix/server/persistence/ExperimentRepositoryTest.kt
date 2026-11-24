@@ -5,7 +5,8 @@ import com.quietmetrix.server.experiments.VariantSpec
 import com.quietmetrix.server.persistence.tables.Experiments
 import com.quietmetrix.server.persistence.tables.Projects
 import com.quietmetrix.server.persistence.tables.Users
-import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,6 +61,16 @@ class ExperimentRepositoryTest {
         assertNull(found.countries)
         assertNull(found.startedAt)
         assertNull(found.endedAt)
+    }
+
+    @Test
+    fun `creator survives updates and list reads`() {
+        val (repo, pid) = seed(freshDb())
+        repo.create(pid, definition(), createdBy = "42", creationSource = "api_token")
+        repo.update(pid, "checkout_cta", ExperimentUpdate(name = "Renamed"))
+        val found = repo.listForProject(pid).single()
+        assertEquals("42", found.createdBy)
+        assertEquals("api_token", found.creationSource)
     }
 
     @Test

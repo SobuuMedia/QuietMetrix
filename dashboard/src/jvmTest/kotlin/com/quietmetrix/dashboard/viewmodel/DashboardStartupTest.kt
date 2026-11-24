@@ -69,11 +69,16 @@ class DashboardStartupTest {
                     check(releaseMetadata.await(10, TimeUnit.SECONDS))
                     200 to "{}"
                 }
-                path.endsWith("/projects") -> 200 to """{"projects":[{"id":"first","name":"First"},{"id":"last","name":"Last"}]}"""
-                path.endsWith("/aggregates") || path.endsWith("/sessions") || path.endsWith("/retention") -> {
+                path.endsWith("/projects") -> {
+                    if (exchange.requestURI.rawQuery != "include_activity=false") {
+                        check(releaseMetadata.await(10, TimeUnit.SECONDS))
+                    }
+                    200 to """{"projects":[{"id":"first","name":"First"},{"id":"last","name":"Last"}]}"""
+                }
+                path.endsWith("/aggregates") || path.endsWith("/sessions") || path.endsWith("/report") -> {
                     panelsEntered.countDown()
                     check(releasePanels.await(10, TimeUnit.SECONDS))
-                    200 to "{}"
+                    200 to if (path.endsWith("/report")) """{"retention_cohorts":[{"entry_day":"2026-01-01","size":{"value":5,"state":"reported","unit":"installations","source":"v2"},"days":{}}]}""" else "{}"
                 }
                 path.endsWith("/capabilities") -> 200 to """{"enabled":false,"available":false}"""
                 else -> 200 to "{}"
@@ -89,11 +94,13 @@ class DashboardStartupTest {
                 assertEquals("saved-token", vm.state.value.token)
                 assertEquals("developer", vm.state.value.role)
                 assertTrue(metadataEntered.await(5, TimeUnit.SECONDS))
-                assertTrue(panelsEntered.await(5, TimeUnit.SECONDS), "All home panels must start while metadata and other panels are blocked")
+                assertTrue(panelsEntered.await(5, TimeUnit.SECONDS), "All home panels must start while metadata and other panels are blocked: $paths")
                 assertEquals("last", vm.state.value.currentProjectId)
                 assertEquals(setOf(DataSection.Aggregates, DataSection.Sessions, DataSection.Retention), vm.state.value.loadingSections)
                 releasePanels.countDown()
                 withTimeout(5_000) { vm.state.first { it.aggregates != null && it.sessions != null && it.retention != null && it.loadingSections.isEmpty() } }
+                assertEquals(1, paths.count { it.endsWith("/report") }, "Overview must share its report across panels")
+                assertFalse(paths.any { it.endsWith("/retention") }, "A successful v2 report supplies retention")
                 assertEquals(ServerConnection.Checking, vm.state.value.serverConnection)
                 assertTrue(paths.none { it.endsWith("/transitions") || it.endsWith("/search") || it.endsWith("/friction") || it.endsWith("/funnels") })
                 releaseMetadata.countDown()

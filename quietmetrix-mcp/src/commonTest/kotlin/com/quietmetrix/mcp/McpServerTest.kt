@@ -49,6 +49,8 @@ class McpServerTest {
                 "quietmetrix_get_aggregates", "quietmetrix_get_transitions",
                 "quietmetrix_get_sessions", "quietmetrix_get_retention",
                 "quietmetrix_list_funnels", "quietmetrix_get_funnel_results",
+                "quietmetrix_list_experiments", "quietmetrix_create_experiment", "quietmetrix_update_experiment",
+                "quietmetrix_create_funnel", "quietmetrix_update_funnel",
             ),
             names.toSet(),
         )

@@ -21,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -37,17 +39,22 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quietmetrix.dashboard.resources.Res
 import com.quietmetrix.dashboard.resources.brand
 import com.quietmetrix.dashboard.resources.ic_brand
+import com.quietmetrix.dashboard.resources.ic_visibility
+import com.quietmetrix.dashboard.resources.ic_visibility_off
 import com.quietmetrix.dashboard.resources.login_access_hint
 import com.quietmetrix.dashboard.resources.login_button
 import com.quietmetrix.dashboard.resources.login_email_label
+import com.quietmetrix.dashboard.resources.login_hide_password
 import com.quietmetrix.dashboard.resources.login_intro
 import com.quietmetrix.dashboard.resources.login_password_label
+import com.quietmetrix.dashboard.resources.login_show_password
 import com.quietmetrix.dashboard.resources.login_tagline
 import com.quietmetrix.dashboard.resources.login_title
 import com.quietmetrix.dashboard.theme.LocalExtendedColors
@@ -68,6 +75,7 @@ fun LoginScreen(
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val extended = LocalExtendedColors.current
     val focusManager = LocalFocusManager.current
@@ -150,7 +158,16 @@ fun LoginScreen(
                         singleLine = true,
                         enabled = !loading,
                         shape = MaterialTheme.shapes.medium,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !loading, modifier = Modifier.handCursor()) {
+                                Icon(
+                                    painter = painterResource(if (passwordVisible) Res.drawable.ic_visibility_off else Res.drawable.ic_visibility),
+                                    contentDescription = stringResource(if (passwordVisible) Res.string.login_hide_password else Res.string.login_show_password),
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { submit() }),
                         modifier = Modifier.fillMaxWidth(),

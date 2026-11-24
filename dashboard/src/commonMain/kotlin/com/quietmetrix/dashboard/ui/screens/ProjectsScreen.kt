@@ -59,6 +59,7 @@ import com.quietmetrix.dashboard.resources.ic_twemoji_2708
 import com.quietmetrix.dashboard.resources.management_key_hint
 import com.quietmetrix.dashboard.resources.project_activity_receiving
 import com.quietmetrix.dashboard.resources.project_activity_stale
+import com.quietmetrix.dashboard.resources.project_activity_unavailable
 import com.quietmetrix.dashboard.resources.project_activity_waiting
 import com.quietmetrix.dashboard.resources.project_declared_platforms_label
 import com.quietmetrix.dashboard.resources.project_icon_label
@@ -78,6 +79,7 @@ import com.quietmetrix.dashboard.resources.projects_open_dashboard
 import com.quietmetrix.dashboard.resources.projects_your
 import com.quietmetrix.dashboard.resources.regenerate_confirm_body
 import com.quietmetrix.dashboard.resources.regenerate_confirm_title
+import com.quietmetrix.dashboard.resources.state_loading
 import com.quietmetrix.dashboard.resources.state_no_projects
 import com.quietmetrix.dashboard.resources.tab_info_content_description
 import com.quietmetrix.dashboard.ui.components.ConfirmDialog
@@ -309,6 +311,8 @@ private fun ProjectCard(
                 }
             }
             val status = when (project.activityStatus) {
+                "loading" -> stringResource(Res.string.state_loading)
+                "unavailable" -> stringResource(Res.string.project_activity_unavailable)
                 "receiving_data" -> stringResource(Res.string.project_activity_receiving)
                 "no_recent_data" -> stringResource(Res.string.project_activity_stale)
                 else -> stringResource(Res.string.project_activity_waiting)

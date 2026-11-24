@@ -12,6 +12,13 @@ function v2Check(string $name, $expected, $actual): void {
 }
 
 $valid = counterV2Validate('screen_view_v2', ['screen' => 'home']);
+$funnel = ['namespace'=>'legacy', 'f'=>'website_store_click', 'revision'=>'0', 'step'=>'1', 'entry_day'=>'2026-11-14'];
+v2Check('legacy SDK revision zero remains accepted', true, counterV2Validate('funnel_step_v2', $funnel)['valid']);
+foreach (['app', 'dashboard'] as $namespace) {
+    v2Check("{$namespace} revision zero rejected", false, counterV2Validate('funnel_step_v2', array_replace($funnel, ['namespace'=>$namespace]))['valid']);
+}
+v2Check('negative legacy revision rejected', false, counterV2Validate('funnel_step_v2', array_replace($funnel, ['revision'=>'-1']))['valid']);
+v2Check('positive managed revision accepted', true, counterV2Validate('funnel_step_v2', array_replace($funnel, ['namespace'=>'dashboard','revision'=>'1']))['valid']);
 v2Check('registered screen view accepted', true, $valid['valid']);
 v2Check('registry hash uses shared separator canonicalization', hash('sha256', "screen\x1fhome"), $valid['hash']);
 v2Check('unknown metric rejected', 'unknown_metric', counterV2Validate('free_form', [])['reason']);
@@ -35,7 +42,8 @@ foreach ([
     $envelopeItems[] = $cell + ['canonical'=>$check['canonical'], 'hash'=>$check['hash']];
 }
 $envelopeHash = counterV2EnvelopePayloadHash(2, ['platform'=>'android','version'=>'2.1'], [], $envelopeItems);
-v2Check('schema-2 per-item payload hash matches Kotlin shared vector', '983e990ed69f7811292afdc82e7e0c39600958043b0f1e37f5ce05ca03e77955', $envelopeHash);
+// The existing nullable traffic_class field participates in schema-2 receipt hashing.
+v2Check('schema-2 per-item payload hash matches Kotlin shared vector', '6a323c99bebd9e6bb10c265c3845a5dc2a8b0cd833003c23dea87e6ccd3b9ff3', $envelopeHash);
 v2Check('schema-2 hash ignores item order', $envelopeHash, counterV2EnvelopePayloadHash(2, ['version'=>'2.1','platform'=>'android'], [], array_reverse($envelopeItems)));
 v2Check('global segment accepts only all', true, counterV2ValidSegment('global','all'));
 v2Check('valid ISO country projection is accepted', true, counterV2ValidSegment('country','FR'));

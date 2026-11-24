@@ -818,4 +818,9 @@
     <string name="funnel_one_day">1 day</string>
     <string name="overview_filter_coverage">Only recorded measures for this selection are shown. Unsupported measures remain unavailable.</string>
     <string name="ask_selection">Selected context: %1$s</string>
+    <string name="settings_mcp_admin_title">Allow MCP admin actions</string>
+    <string name="settings_mcp_admin_detail">Allow your analytics-read access tokens to create and edit experiments and funnels in projects they can access. Off by default. Tokens cannot change this setting or manage users, tokens, or deletions. Turning it off blocks subsequent writes.</string>
+    <string name="project_activity_unavailable">Activity unavailable</string>
+    <string name="login_show_password">Show password</string>
+    <string name="login_hide_password">Hide password</string>
 </resources>

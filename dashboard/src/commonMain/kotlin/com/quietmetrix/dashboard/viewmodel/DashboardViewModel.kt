@@ -49,14 +49,17 @@ import com.quietmetrix.dashboard.ui.screens.EXPERIMENTS_GUIDE_STEP_COUNT
 import com.quietmetrix.dashboard.ui.screens.guideStepAfter
 import com.quietmetrix.dashboard.ui.screens.guideStepBefore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -92,6 +95,9 @@ data class DashboardState(
     /** Last server metadata version, never a hardcoded dashboard version. */
     val serverVersion: String? = null,
     val serverConnection: ServerConnection = ServerConnection.Unknown,
+    val mcpAdminEnabled: Boolean = false,
+    val mcpSettingsLoaded: Boolean = false,
+    val mcpSettingsSaving: Boolean = false,
     /** Prevents duplicate invitation requests and keeps the form visible while sending. */
     val invitationPending: Boolean = false,
     val demoMode: Boolean = false,
@@ -418,6 +424,7 @@ class DashboardViewModel(
     }
 
     fun logout() {
+        projectListRequest = null
         api.refreshToken?.let { refresh -> scope.launch { api.revokeSession(refresh) } }
         aiRetryRequest = null
         askRequest.value = null
@@ -440,13 +447,14 @@ class DashboardViewModel(
         _state.update { it.copy(token = token, user = savedUser, loading = true) }
         scope.launch {
             try {
-                val res = api.listProjects()
+                val res = api.listProjects(includeActivity = false)
                 val lastId = TokenStorage.getLastProjectId()
                 val currentId = when {
                     lastId != null && res.projects.any { it.id == lastId } -> lastId
                     else -> res.projects.firstOrNull()?.id
                 }
-                _state.update { it.copy(projects = res.projects, currentProjectId = currentId, loading = false) }
+                _state.update { it.copy(projects = res.projects.map { project -> project.copy(activityStatus = "loading") }, currentProjectId = currentId, loading = false) }
+                scheduleProjectActivity()
                 if (currentId != null) {
                     loadActive(_state.value.activeDestination)
                 }
@@ -456,13 +464,14 @@ class DashboardViewModel(
                         TokenStorage.save(api.token!!)
                         TokenStorage.saveRefresh(api.refreshToken!!)
                         try {
-                            val res = api.listProjects()
+                            val res = api.listProjects(includeActivity = false)
                             val lastId = TokenStorage.getLastProjectId()
                             val currentId = when {
                                 lastId != null && res.projects.any { it.id == lastId } -> lastId
                                 else -> res.projects.firstOrNull()?.id
                             }
-                            _state.update { it.copy(projects = res.projects, currentProjectId = currentId, loading = false) }
+                            _state.update { it.copy(projects = res.projects.map { project -> project.copy(activityStatus = "loading") }, currentProjectId = currentId, loading = false) }
+                scheduleProjectActivity()
                             if (currentId != null) {
                                 loadActive(_state.value.activeDestination)
                             }
@@ -515,9 +524,14 @@ class DashboardViewModel(
         when (destination) {
             // Independent home-screen panels must not wait for one another's network requests.
             NavDestination.Overview  -> coroutineScope {
-                launch { loadAggregates() }
+                val snapshot = _state.value
+                val report = if (snapshot.currentProjectId != null && !snapshot.demoMode && snapshot.range != TimeRange.Hour1) async {
+                    val filter = snapshot.reportFilter()
+                    runCatching { api.projectReport(snapshot.currentProjectId.orEmpty(), snapshot.range, analyticsContext(snapshot).anchor, snapshot.compare, filter.kind, filter.value, filter.trafficScope) }
+                } else null
+                launch { loadAggregates(report, snapshot) }
                 launch { loadSessions() }
-                launch { loadRetentionOnce() }
+                launch { loadRetentionOnce(report, snapshot) }
             }
             NavDestination.Flow      -> { loadAggregates(); loadTransitions(); loadSearch(); loadFriction() }
             NavDestination.Retention -> loadRetentionOnce()
@@ -544,7 +558,7 @@ class DashboardViewModel(
         }
         refreshObservationPreferences()
         TokenStorage.saveLastProjectId(projectId)
-        scope.launch { loadAggregates(); loadTransitions(); loadSearch(); loadFriction(); loadSessions(); loadRetentionOnce(); loadFunnelsOnce(); loadExperimentsOnce() }
+        scope.launch { loadActive(NavDestination.Overview); loadTransitions(); loadSearch(); loadFriction(); loadFunnelsOnce(); loadExperimentsOnce() }
     }
 
     fun setOverviewFilter(kind: String? = null, value: String? = null) {
@@ -555,7 +569,7 @@ class DashboardViewModel(
         _state.update { it.copy(overviewFilter = filter, aggregates = null, sessions = null, retention = null,
             comparison = ComparisonData(), analyticsRevision = it.analyticsRevision + 1,
             aiInsight = null, askDrawer = AskDrawerState(), drillDown = null) }
-        scope.launch { loadAggregates(); loadSessions(); loadRetentionOnce() }
+        scope.launch { loadActive(NavDestination.Overview) }
     }
 
     fun setExcludeDetectedBots(exclude: Boolean) {
@@ -564,7 +578,7 @@ class DashboardViewModel(
         _state.update { it.copy(excludeDetectedBots = exclude, aggregates = null, sessions = null, retention = null,
             comparison = ComparisonData(), analyticsRevision = it.analyticsRevision + 1, aiInsight = null,
             askDrawer = AskDrawerState(), drillDown = null) }
-        scope.launch { loadAggregates(); loadSessions(); loadRetentionOnce() }
+        scope.launch { loadActive(NavDestination.Overview) }
     }
 
     fun selectRange(range: TimeRange) {
@@ -573,7 +587,7 @@ class DashboardViewModel(
             comparison = ComparisonData(), comparisonErrors = emptyMap(), sectionErrors = emptyMap(),
             analyticsAnchor = analyticsAnchorToday(), analyticsRevision = it.analyticsRevision + 1, drillDown = null) }
         scope.launch {
-            loadAggregates(); loadTransitions(); loadSearch(); loadFriction(); loadSessions(); loadRetentionOnce()
+            loadActive(NavDestination.Overview); loadTransitions(); loadSearch(); loadFriction()
             loadFunnelResultsOnce(); loadExperimentResultsOnce()
         }
     }
@@ -758,6 +772,36 @@ class DashboardViewModel(
     }
 
     // ---- Access tokens (agents/CLIs) ----
+
+    fun loadMcpSettings() {
+        val accountId = _state.value.user?.id ?: return
+        scope.launch {
+            if (_state.value.user?.id != accountId) return@launch
+            try {
+                val settings = api.mcpAdminSettings()
+                _state.update { if (it.user?.id != accountId) it else it.copy(mcpAdminEnabled = settings.adminEnabled, mcpSettingsLoaded = true) }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update { if (it.user?.id != accountId) it else it.copy(error = e.toUiError("GET /settings/mcp"), mcpSettingsLoaded = false) }
+            }
+        }
+    }
+
+    fun setMcpAdminEnabled(enabled: Boolean) {
+        if (!_state.value.isAdmin || !_state.value.mcpSettingsLoaded || _state.value.mcpSettingsSaving) return
+        val accountId = _state.value.user?.id ?: return
+        _state.update { it.copy(mcpSettingsSaving = true) }
+        scope.launch {
+            if (_state.value.user?.id != accountId) return@launch
+            try {
+                val settings = api.setMcpAdminEnabled(enabled)
+                _state.update { if (it.user?.id != accountId) it else it.copy(mcpAdminEnabled = settings.adminEnabled, mcpSettingsSaving = false) }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update { if (it.user?.id != accountId) it else it.copy(error = e.toUiError("PATCH /settings/mcp"), mcpSettingsSaving = false) }
+            }
+        }
+    }
 
     fun loadTokens() { scope.launch { loadTokensOnce() } }
 
@@ -1044,19 +1088,50 @@ class DashboardViewModel(
         _state.update { it.copy(showInfo = null) }
     }
 
+    private var projectListRequest: Any? = null
+
     private suspend fun loadProjects() {
-        loadList(DataSection.Projects, "GET /projects", fetch = { api.listProjects() }) { res ->
+        projectListRequest = null
+        loadList(DataSection.Projects, "GET /projects", fetch = { api.listProjects(includeActivity = false) }) { res ->
             val selected = currentProjectId?.takeIf { key -> res.projects.any { it.id == key } } ?: res.projects.firstOrNull()?.id
             val changed = selected != currentProjectId
-            copy(projects = res.projects, currentProjectId = selected, ai = if (changed) AiCapabilities() else ai,
+            copy(projects = res.projects.map { it.copy(activityStatus = "loading") }, currentProjectId = selected, ai = if (changed) AiCapabilities() else ai,
                 aiInsight = if (changed) null else aiInsight, askDrawer = if (changed) AskDrawerState() else askDrawer,
                 analyticsRevision = analyticsRevision + if (changed) 1 else 0)
         }
         refreshObservationPreferences()
+        scheduleProjectActivity()
+    }
+
+    private fun scheduleProjectActivity() {
+        val request = Any()
+        projectListRequest = request
+        val session = _state.value.token
+        scope.launch {
+            // Avoid consuming a connection ahead of initial analytics on hosts with
+            // small per-host connection pools. A completed or failed panel frees one.
+            if (_state.value.activeDestination == NavDestination.Overview && _state.value.currentProjectId != null) {
+                _state.first { it.token != session || projectListRequest !== request ||
+                    it.aggregates != null || it.sessions != null || it.retention != null || it.sectionErrors.isNotEmpty() }
+            }
+            if (_state.value.token != session || projectListRequest !== request) return@launch
+            val result = runCatching { api.listProjects() }.getOrNull()
+            _state.update { current ->
+                if (projectListRequest !== request || current.token != session) current else {
+                    val byId = result?.projects?.associateBy { it.id }.orEmpty()
+                    current.copy(projects = current.projects.map { project ->
+                        val metadata = byId[project.id]
+                        if (metadata == null) project.copy(activityStatus = "unavailable") else project.copy(
+                            lastReceivedAt = metadata.lastReceivedAt, platforms = metadata.platforms,
+                            sdkVersions = metadata.sdkVersions, activityStatus = metadata.activityStatus)
+                    })
+                }
+            }
+        }
     }
 
     /** Loads aggregates and an optional previous period within one captured selection. */
-    private suspend fun loadAggregates() {
+    private suspend fun loadAggregates(shared: Deferred<Result<ProjectReportDto>>? = null, sharedSnapshot: DashboardState? = null) {
         scope.launch { loadAi() }
         val snapshot = _state.value
         if (snapshot.currentProjectId == null && !snapshot.demoMode) return
@@ -1066,7 +1141,9 @@ class DashboardViewModel(
                 val filtered = filter.kind != "platform" || filter.value != "all" || filter.trafficScope != "all"
                 val legacy = if (filtered) AggregatesResponse() else api.aggregates(snapshot.currentProjectId.orEmpty(), snapshot.range, snapshot.demoMode, previous = previous, anchor = anchor)
                 if (snapshot.demoMode || snapshot.range == TimeRange.Hour1) legacy else {
-                    val report = if (filtered) api.projectReport(snapshot.currentProjectId.orEmpty(), snapshot.range, anchor, snapshot.compare, filter.kind, filter.value, filter.trafficScope)
+                    val report = if (shared != null && sharedSnapshot != null && analyticsContext(snapshot) == analyticsContext(sharedSnapshot)) {
+                        if (filtered) shared.await().getOrThrow() else shared.await().getOrNull()
+                    } else if (filtered) api.projectReport(snapshot.currentProjectId.orEmpty(), snapshot.range, anchor, snapshot.compare, filter.kind, filter.value, filter.trafficScope)
                         else runCatching { api.projectReport(snapshot.currentProjectId.orEmpty(), snapshot.range, anchor, snapshot.compare, trafficScope = filter.trafficScope) }.getOrNull()
                     report?.toAggregates(legacy, previous) ?: legacy
                 }
@@ -1139,17 +1216,20 @@ class DashboardViewModel(
     }
 
     /** Loads retention and an optional previous period within one captured selection. */
-    private suspend fun loadRetentionOnce() {
+    private suspend fun loadRetentionOnce(shared: Deferred<Result<ProjectReportDto>>? = null, sharedSnapshot: DashboardState? = null) {
         val snapshot = _state.value
         if (snapshot.currentProjectId == null && !snapshot.demoMode) return
         loadAnalytics(DataSection.Retention, "GET /projects/{id}/retention", snapshot,
             fetch = { previous, anchor ->
                 val filter = snapshot.reportFilter()
                 val filtered = filter.kind != "platform" || filter.value != "all" || filter.trafficScope != "all"
-                val legacy = if (filtered) RetentionResponse(source = "v2") else api.retention(snapshot.currentProjectId.orEmpty(), snapshot.range, previous = previous, anchor = anchor)
-                if (snapshot.demoMode || snapshot.range == TimeRange.Hour1) legacy else {
-                    val report = runCatching { api.projectReport(snapshot.currentProjectId.orEmpty(), snapshot.range, anchor, compare = snapshot.compare, filterKind = filter.kind, filterValue = filter.value, trafficScope = filter.trafficScope) }.getOrNull()
-                    (if (previous) report?.toPreviousRetentionResponse() else report?.toRetentionResponse()) ?: legacy
+                if (snapshot.demoMode || snapshot.range == TimeRange.Hour1) api.retention(snapshot.currentProjectId.orEmpty(), snapshot.range, previous = previous, anchor = anchor) else {
+                    val report = if (shared != null && sharedSnapshot != null && analyticsContext(snapshot) == analyticsContext(sharedSnapshot)) shared.await().getOrNull()
+                        else runCatching { api.projectReport(snapshot.currentProjectId.orEmpty(), snapshot.range, anchor, compare = snapshot.compare, filterKind = filter.kind, filterValue = filter.value, trafficScope = filter.trafficScope) }.getOrNull()
+                    (if (previous) report?.toPreviousRetentionResponse() else report?.toRetentionResponse())
+                        ?: if (filtered && report != null) RetentionResponse(source = "v2")
+                        else if (filtered) throw IllegalStateException()
+                        else api.retention(snapshot.currentProjectId.orEmpty(), snapshot.range, previous = previous, anchor = anchor)
                 }
             },
             accept = { result, previous ->
@@ -1170,7 +1250,8 @@ class DashboardViewModel(
         analyticsRequests.update { it + (section to request) }
         _state.update { it.copy(loadingSections = it.loadingSections + section) }
         fun stillCurrent(state: DashboardState): Boolean =
-            state.matchesAnalyticsContext(context) && analyticsRequests.value[section] === request
+            state.token == snapshot.token && state.serverBaseUrl == snapshot.serverBaseUrl &&
+                state.matchesAnalyticsContext(context) && analyticsRequests.value[section] === request
         try {
             val current = fetch(false, context.anchor)
             _state.update { if (stillCurrent(it)) it.accept(current, false).clearingSectionError(section) else it }

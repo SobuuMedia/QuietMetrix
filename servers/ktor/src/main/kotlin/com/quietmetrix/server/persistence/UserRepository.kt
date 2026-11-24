@@ -155,7 +155,18 @@ class UserRepository(private val database: Database) {
     }
 
     fun updateRole(userId: Long, role: String): Boolean = transaction(database) {
-        Users.update(where = { Users.id eq userId }, body = { it[this.role] = role }) > 0
+        Users.update(where = { Users.id eq userId }, body = {
+            it[this.role] = role
+            if (role != "admin") it[mcpAdminEnabled] = false
+        }) > 0
+    }
+
+    /** Account-owned opt-in, never editable by a PAT. Enabling requires a live active admin. */
+    fun setMcpAdminEnabled(userId: Long, enabled: Boolean): Boolean = transaction(database) {
+        Users.update({
+            (Users.id eq userId) and (Users.status eq "active") and
+                (if (enabled) Users.role eq "admin" else Op.TRUE)
+        }) { it[mcpAdminEnabled] = enabled } > 0
     }
 
     fun delete(userId: Long): Boolean {
@@ -197,6 +208,7 @@ class UserRepository(private val database: Database) {
     }
 
     private fun rowToMap(row: ResultRow) = mapOf(
+        "mcpAdminEnabled" to row[Users.mcpAdminEnabled],
         "id" to row[Users.id],
         "email" to row[Users.email],
         "passwordHash" to row[Users.passwordHash],

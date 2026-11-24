@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
     id            VARCHAR(36)  NOT NULL,
     email         VARCHAR(255) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
+    mcp_admin_enabled TINYINT(1) NOT NULL DEFAULT 0,
     role          VARCHAR(20)  NOT NULL DEFAULT 'admin',   -- admin | developer | reviewer
     status        VARCHAR(20)  NOT NULL DEFAULT 'active',  -- active | invited
     invite_token  CHAR(64)     NULL,                       -- set while status = invited
@@ -134,6 +135,8 @@ CREATE TABLE IF NOT EXISTS experiments (
     name             VARCHAR(255) NOT NULL,
     screen           VARCHAR(128) NULL,
     status           VARCHAR(16)  NOT NULL DEFAULT 'draft',
+    created_by       VARCHAR(64) NULL,
+    creation_source  VARCHAR(32) NULL,
     selected_variant VARCHAR(32)  NULL,
     traffic_percent  INT          NOT NULL DEFAULT 100,
     variants         JSON         NOT NULL,   -- [{name, weight}, {name, weight}]
@@ -241,3 +244,5 @@ CREATE TABLE IF NOT EXISTS counter_batch_receipts_v2 (
     KEY idx_counter_batch_receipts_v2_expires (expires_at),
     CONSTRAINT fk_counter_batch_receipt_v2_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS qm_maintenance_state (state_key VARCHAR(64) PRIMARY KEY, state_value TEXT NOT NULL) ENGINE=InnoDB;

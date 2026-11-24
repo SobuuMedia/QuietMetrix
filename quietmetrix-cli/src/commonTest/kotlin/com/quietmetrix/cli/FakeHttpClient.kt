@@ -25,6 +25,11 @@ class FakeHttpClient(private val responses: MutableList<Result<HttpResponse>> = 
         return next()
     }
 
+    override suspend fun patch(url: String, headers: Map<String, String>, body: String): HttpResponse {
+        requests += Request("PATCH", url, headers, body)
+        return next()
+    }
+
     override suspend fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
         requests += Request("POST", url, headers, body)
         return next()

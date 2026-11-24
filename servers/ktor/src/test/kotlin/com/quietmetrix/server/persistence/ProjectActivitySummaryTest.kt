@@ -52,6 +52,24 @@ class ProjectActivitySummaryTest {
                     }
                 }
             }
+            // Stored projections repeat populations; they must not unlock the privacy gate.
+            CounterCellsV2.insert {
+                it[CounterCellsV2.projectId] = small
+                it[CounterCellsV2.day] = LocalDate.now(java.time.ZoneOffset.UTC)
+                it[CounterCellsV2.hour] = (-1).toShort()
+                it[CounterCellsV2.metric] = "unique_window_v2"
+                it[CounterCellsV2.platform] = "web"
+                it[CounterCellsV2.sdkVersion] = "1.2.3"
+                it[CounterCellsV2.appVersion] = ""
+                it[CounterCellsV2.country] = "  "
+                it[CounterCellsV2.dimsHash] = "%064x".format(99)
+                it[CounterCellsV2.dims] = dims
+                it[CounterCellsV2.segmentKind] = "platform"
+                it[CounterCellsV2.segmentValue] = "web"
+                it[CounterCellsV2.n] = 4
+                it[CounterCellsV2.contributors] = 4
+                it[CounterCellsV2.updatedAt] = LocalDateTime.now()
+            }
             listOf(complete, small)
         }
 

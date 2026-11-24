@@ -50,7 +50,11 @@ object CounterRegistryV2 {
             "screen_transition_v2" -> if (dims["from"] == "__exit__" || (dims["to"] == "__exit__" && dims["from"].isNullOrBlank())) return Result.Rejected("invalid_transition")
             "retention_entry_v2" -> if (!day("entry_day")) return Result.Rejected("entry_day_invalid")
             "retention_return_v2" -> if (!day("entry_day") || dims["age_day"] !in setOf("1", "3", "7", "14", "30")) return Result.Rejected("retention_return_invalid")
-            "funnel_step_v2" -> if (!day("entry_day") || dims["revision"]?.toIntOrNull()?.let { it > 0 } != true || dims["step"]?.toIntOrNull()?.let { it in 1..10 } != true) return Result.Rejected("funnel_step_invalid")
+            "funnel_step_v2" -> {
+                // Deprecated SDK funnels retain their original identity and persisted receipts.
+                val minimumRevision = if (dims["namespace"] == "legacy") 0 else 1
+                if (!day("entry_day") || dims["revision"]?.toIntOrNull()?.let { it >= minimumRevision } != true || dims["step"]?.toIntOrNull()?.let { it in 1..10 } != true) return Result.Rejected("funnel_step_invalid")
+            }
             "experiment_exposure_v2", "experiment_goal_v2" -> if (dims["revision"]?.toIntOrNull()?.let { it > 0 } != true || dims["variant"] !in setOf("a", "b")) return Result.Rejected("experiment_cell_invalid")
         }
         val canonical = dims.toSortedMap().entries.joinToString(record.toString()) { "${it.key}$unit${it.value}" }

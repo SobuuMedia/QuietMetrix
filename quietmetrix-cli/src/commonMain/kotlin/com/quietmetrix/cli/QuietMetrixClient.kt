@@ -4,6 +4,7 @@ import com.quietmetrix.cli.http.HttpClient
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 private val json = Json {
     ignoreUnknownKeys = true
@@ -104,6 +105,32 @@ class QuietMetrixClient(private val http: HttpClient) {
     /** Step-by-step conversion/drop-off for the funnel [funnelKey] over [range]. */
     suspend fun getFunnelResults(url: String, token: String, projectId: String, funnelKey: String, range: String = RangeToken.DEFAULT): Outcome<String> =
         authenticatedGet(RangeToken.appendTo("$url/api/v1/projects/$projectId/funnels/$funnelKey/results", RangeToken.resolve(range)), token)
+
+    suspend fun listExperiments(url: String, token: String, projectId: String): Outcome<String> =
+        authenticatedGet("$url/api/v1/projects/$projectId/experiments", token)
+
+    /** Server authorization, validation, revisioning and lifecycle rules remain authoritative. */
+    suspend fun manageAnalytics(
+        url: String, token: String, projectId: String, resource: String,
+        key: String?, body: JsonObject,
+    ): Outcome<String> {
+        require(resource in setOf("experiments", "funnels"))
+        require(projectId.matches(Regex("^[A-Za-z0-9_-]+$")))
+        require(key == null || key.matches(Regex("^[a-z0-9_-]{1,64}$")))
+        val endpoint = "$url/api/v1/projects/$projectId/$resource" + (key?.let { "/$it" } ?: "")
+        return try {
+            val headers = mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
+            val response = if (key == null) http.post(endpoint, headers, body.toString())
+                else http.patch(endpoint, headers, body.toString())
+            when (response.status) {
+                in 200..299 -> Outcome.Success(response.body)
+                401, 403 -> Outcome.AuthError("${response.status} — ${response.body}")
+                else -> Outcome.ServerError("server returned ${response.status} — ${response.body}")
+            }
+        } catch (e: Throwable) {
+            Outcome.ServerError("could not reach $url (${e.message})")
+        }
+    }
 
     /** Shared GET-with-Bearer-token plumbing: every analytics read maps status the same way. */
     private suspend fun authenticatedGet(url: String, token: String): Outcome<String> {

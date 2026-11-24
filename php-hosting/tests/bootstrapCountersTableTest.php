@@ -36,6 +36,7 @@ require_once __DIR__ . '/../src/db.php';
 require_once __DIR__ . '/../src/bootstrap.php';
 
 $db = getDb();
+$db->exec('DROP TABLE IF EXISTS qm_install_state');
 
 $failures = 0;
 function check(string $label, $expected, $actual): void {
@@ -92,6 +93,8 @@ check('ensureInstalled() creates v2 batch receipts on an existing install', true
 // Simulate an install created before the additive expiry/version columns were released.
 $db->exec('ALTER TABLE counter_cells_v2 DROP COLUMN sdk_version');
 $db->exec('ALTER TABLE counter_batch_receipts_v2 DROP COLUMN expires_at');
+// Simulate an older installed version so the guarded migration runs again.
+$db->exec("DELETE FROM qm_install_state WHERE state_key='bootstrap'");
 ensureInstalled();
 check('ensureInstalled() adds sdk_version to an existing v2 cells table', true, columnExists($db, 'counter_cells_v2', 'sdk_version'));
 check('ensureInstalled() adds expires_at to an existing v2 receipt table', true, columnExists($db, 'counter_batch_receipts_v2', 'expires_at'));

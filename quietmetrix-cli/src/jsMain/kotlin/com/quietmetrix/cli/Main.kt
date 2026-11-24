@@ -2,7 +2,6 @@ package com.quietmetrix.cli
 
 import com.quietmetrix.cli.http.HttpClient
 import com.quietmetrix.cli.http.HttpResponse
-import io.ktor.client.HttpClient as KtorHttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
@@ -10,6 +9,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import io.ktor.client.HttpClient as KtorHttpClient
 
 /** The slice of Node's global `process` object the CLI needs. */
 private external interface NodeProcess {
@@ -35,6 +35,15 @@ private class KtorHttpAdapter : HttpClient {
         val response = client.request(url) {
             method = HttpMethod.Get
             headers.forEach { (k, v) -> header(k, v) }
+        }
+        return HttpResponse(response.status.value, response.bodyAsText())
+    }
+
+    override suspend fun patch(url: String, headers: Map<String, String>, body: String): HttpResponse {
+        val response = client.request(url) {
+            method = HttpMethod.Patch
+            headers.forEach { (k, v) -> header(k, v) }
+            setBody(body)
         }
         return HttpResponse(response.status.value, response.bodyAsText())
     }

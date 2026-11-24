@@ -11,10 +11,13 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.max
 import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
@@ -65,31 +68,46 @@ class ProjectRepository(private val database: Database) {
     /** Project-card metadata comes only from real ingest rows; platform/SDK coverage is hidden below k=5. */
     fun activitySummaries(projectIds: List<Long>): Map<Long, ActivitySummary> = transaction(database) {
         if (projectIds.isEmpty()) return@transaction emptyMap()
-        val v2Rows = CounterCellsV2.selectAll().where { CounterCellsV2.projectId inList projectIds }.toList()
-        val legacyRows = Counters.selectAll().where { Counters.projectId inList projectIds }.toList()
+        val latestV2 = CounterCellsV2.updatedAt.max()
+        val timestamps = CounterCellsV2.select(CounterCellsV2.projectId, latestV2)
+            .where { CounterCellsV2.projectId inList projectIds }.groupBy(CounterCellsV2.projectId)
+            .associate { it[CounterCellsV2.projectId] to it[latestV2]?.toInstant(ZoneOffset.UTC) }
+        val contributors = CounterCellsV2.contributors.sum()
+        val coverageWindows = mutableMapOf<Long, MutableMap<List<String>, Long>>()
+        CounterCellsV2.select(CounterCellsV2.projectId, CounterCellsV2.dims, contributors).where {
+            (CounterCellsV2.projectId inList projectIds) and (CounterCellsV2.metric eq "unique_window_v2") and
+                (CounterCellsV2.hour eq (-1).toShort()) and (CounterCellsV2.segmentKind eq "global") and
+                (CounterCellsV2.segmentValue eq "all")
+        }.groupBy(CounterCellsV2.projectId, CounterCellsV2.dims).forEach { row ->
+            val dims = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(row[CounterCellsV2.dims]) as kotlinx.serialization.json.JsonObject }.getOrNull()
+            if (dims?.get("scope_kind")?.toString() == "\"project\"" && dims["scope_key"]?.toString() == "\"all\"" &&
+                dims.containsKey("days") && dims.containsKey("end_day")) {
+                val id = row[CounterCellsV2.projectId]
+                val windows = coverageWindows.getOrPut(id) { mutableMapOf() }
+                val key = listOf(dims.getValue("days").toString(), dims.getValue("end_day").toString())
+                windows[key] = (windows[key] ?: 0L) + (row[contributors] ?: 0L)
+            }
+        }
+        val metadata = CounterCellsV2.select(CounterCellsV2.projectId, CounterCellsV2.platform, CounterCellsV2.sdkVersion)
+            .where { CounterCellsV2.projectId inList projectIds }
+            .groupBy(CounterCellsV2.projectId, CounterCellsV2.platform, CounterCellsV2.sdkVersion)
+            .groupBy { it[CounterCellsV2.projectId] }
+        val latestLegacy = Counters.updatedAt.max()
+        val legacyDevices = Counters.devices.max()
+        val legacy = Counters.select(Counters.projectId, Counters.platform, latestLegacy, legacyDevices)
+            .where { Counters.projectId inList projectIds }.groupBy(Counters.projectId, Counters.platform)
+            .groupBy { it[Counters.projectId] }
         projectIds.associateWith { id ->
-            val v2 = v2Rows.filter { it[CounterCellsV2.projectId] == id }
-            val legacy = legacyRows.filter { it[Counters.projectId] == id }
-            val latest = (v2.map { it[CounterCellsV2.updatedAt].toInstant(ZoneOffset.UTC) } +
-                legacy.map { it[Counters.updatedAt].toInstant(ZoneOffset.UTC) })
-                .maxOrNull()?.toString()
-            val coverageGroups = v2.asSequence()
-                .filter { it[CounterCellsV2.metric] == "unique_window_v2" && it[CounterCellsV2.hour] == (-1).toShort() }
-                .mapNotNull { row -> runCatching {
-                    val dims = kotlinx.serialization.json.Json.parseToJsonElement(row[CounterCellsV2.dims]) as kotlinx.serialization.json.JsonObject
-                    if (dims["scope_kind"]?.toString() != "\"project\"" || dims["scope_key"]?.toString() != "\"all\"") return@runCatching null
-                    val key = listOf("days", "end_day").map { dims[it]?.toString() ?: return@runCatching null }.joinToString("|")
-                    key to row[CounterCellsV2.contributors]
-                }.getOrNull() }
-                .groupBy({ it.first }, { it.second })
-            val coverage = coverageGroups.values.maxOfOrNull { it.sum() } ?: 0L
-            val legacyCoverage = legacy.maxOfOrNull { it[Counters.devices] } ?: 0L
-            val reportable = maxOf(coverage, legacyCoverage) >= 5
+            val old = legacy[id].orEmpty()
+            val rows = metadata[id].orEmpty()
+            val latest = (listOfNotNull(timestamps[id]) + old.mapNotNull { it[latestLegacy]?.toInstant(ZoneOffset.UTC) }).maxOrNull()
+            val reportable = maxOf(coverageWindows[id]?.values?.maxOrNull() ?: 0L, old.maxOfOrNull { it[legacyDevices] ?: 0L } ?: 0L) >= 5
             ActivitySummary(
-                lastReceivedAt = latest,
-                platforms = if (reportable) (v2.map { it[CounterCellsV2.platform] } + legacy.map { it[Counters.platform] })
+                lastReceivedAt = latest?.toString(),
+                platforms = if (reportable) (rows.map { it[CounterCellsV2.platform] } +
+                    old.filter { (it[legacyDevices] ?: 0L) >= 5 }.map { it[Counters.platform] })
                     .filter { it in setOf("android", "ios", "web", "desktop") }.distinct().sorted() else emptyList(),
-                sdkVersions = if (reportable) v2.map { it[CounterCellsV2.sdkVersion] }.filter { it != "unknown" }.distinct().sorted() else emptyList(),
+                sdkVersions = if (reportable) rows.map { it[CounterCellsV2.sdkVersion] }.filter { it != "unknown" }.distinct().sorted() else emptyList(),
             )
         }
     }

@@ -12,6 +12,38 @@
  */
 function ensureInstalled(): void {
     $db = getDb();
+    // A content-derived version also covers newly added guarded migrations.
+    $version = hash('sha256', hash_file('sha256', __FILE__) . hash_file('sha256', __DIR__ . '/../schema.sql') . hash_file('sha256', __DIR__ . '/../ai-schema.sql') . "\0" . ADMIN_EMAIL);
+    $isCurrent = static function () use ($db, $version): bool {
+        try {
+            $stmt = $db->prepare('SELECT 1 FROM qm_install_state WHERE state_key=? AND state_value=?');
+            $stmt->execute(['bootstrap', $version]);
+            return $stmt->fetchColumn() !== false;
+        } catch (PDOException $e) {
+            if ($e->getCode() === '42S02') return false;
+            throw $e;
+        }
+    };
+    if ($isCurrent()) return;
+    $lock = 'qm_install_' . substr(hash('sha256', DB_NAME), 0, 40);
+    $stmt = $db->prepare('SELECT GET_LOCK(?, 30)');
+    $stmt->execute([$lock]);
+    if ((int)$stmt->fetchColumn() !== 1) throw new RuntimeException('Could not acquire installation lock');
+    try {
+        if ($isCurrent()) return;
+        $db->exec('CREATE TABLE IF NOT EXISTS qm_install_state (state_key VARCHAR(64) PRIMARY KEY, state_value VARCHAR(64) NOT NULL) ENGINE=InnoDB');
+        runInstallation($db);
+        $stmt = $db->prepare('INSERT INTO qm_install_state (state_key,state_value) VALUES (?,?) ON DUPLICATE KEY UPDATE state_value=VALUES(state_value)');
+        $stmt->execute(['bootstrap', $version]);
+    } finally {
+        $stmt = $db->prepare('SELECT RELEASE_LOCK(?)');
+        $stmt->execute([$lock]);
+    }
+}
+
+/** Idempotent installation work, executed under the installation lock. */
+function runInstallation(PDO $db): void {
+    $db->exec("CREATE TABLE IF NOT EXISTS qm_maintenance_state (state_key VARCHAR(64) PRIMARY KEY, state_value TEXT NOT NULL) ENGINE=InnoDB");
 
     // 1. Schema bootstrap
     if (!tableExists($db, 'users')) {
@@ -39,9 +71,6 @@ function ensureInstalled(): void {
         }
     }
 
-    require_once __DIR__ . '/ai.php';
-    try { aiCleanup($db); } catch (Throwable $ignored) { }
-
     createTableIfMissing($db, 'auth_sessions', "CREATE TABLE auth_sessions (
         id VARCHAR(64) PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
         refresh_hash CHAR(64) NOT NULL, expires_at BIGINT NOT NULL,
@@ -57,6 +86,7 @@ function ensureInstalled(): void {
     // 1b. Additive column migrations for installs created before these columns
     // existed. MySQL has no portable `ADD COLUMN IF NOT EXISTS`, so guard each
     // ALTER with an information_schema check. Cheap: a handful of indexed reads.
+    addColumnIfMissing($db, 'users', 'mcp_admin_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
     addColumnIfMissing($db, 'users', 'status', "VARCHAR(20) NOT NULL DEFAULT 'active'");
     addColumnIfMissing($db, 'users', 'invite_token', 'CHAR(64) NULL');
     addColumnIfMissing($db, 'users', 'invite_expires', 'VARCHAR(32) NULL');
@@ -139,6 +169,8 @@ function ensureInstalled(): void {
             CONSTRAINT fk_experiments_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     ");
+    addColumnIfMissing($db, 'experiments', 'created_by', 'VARCHAR(64) NULL');
+    addColumnIfMissing($db, 'experiments', 'creation_source', 'VARCHAR(32) NULL');
     addColumnIfMissing($db, 'experiments', 'selected_variant', 'VARCHAR(32) NULL');
     addColumnIfMissing($db, 'experiments', 'mode', "VARCHAR(16) NOT NULL DEFAULT 'legacy'");
     addColumnIfMissing($db, 'experiments', 'placement_key', 'VARCHAR(64) NULL');

@@ -29,6 +29,11 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.koin.ktor.ext.getKoin
 import org.koin.ktor.ext.inject
 import com.quietmetrix.server.util.receiveBounded as receive
@@ -162,9 +167,10 @@ fun Routing.configureProjectRoutes() {
                 else -> projectRepo.countAccessibleByUserId(userId)
             }
             val projectIds = projects.mapNotNull { (it["id"] as? Number)?.toLong() }
-            val summaries = projectRepo.activitySummaries(projectIds)
+            val includeActivity = call.request.queryParameters["include_activity"] != "false"
+            val summaries = if (includeActivity) projectRepo.activitySummaries(projectIds) else emptyMap()
 
-            call.respond(ProjectListResponse(
+            val response = ProjectListResponse(
                 projects = projects.map {
                     ProjectResponse(
                         id = "proj_${it["id"]}",
@@ -186,7 +192,14 @@ fun Routing.configureProjectRoutes() {
                     )
                 },
                 total = total.toInt(),
-            ))
+            )
+            if (includeActivity) call.respond(response) else {
+                val encoded = Json { encodeDefaults = true }.encodeToJsonElement(ProjectListResponse.serializer(), response).jsonObject
+                val activityFields = setOf("last_received_at", "platforms", "sdk_versions", "activity_status")
+                call.respond(JsonObject(encoded + ("projects" to JsonArray(encoded.getValue("projects").jsonArray.map {
+                    JsonObject(it.jsonObject.filterKeys { key -> key !in activityFields })
+                }))))
+            }
         }
 
         authenticate("auth-jwt") {

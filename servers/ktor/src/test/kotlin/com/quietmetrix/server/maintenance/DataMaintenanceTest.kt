@@ -28,6 +28,26 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DataMaintenanceTest {
+    @Test fun `scheduled batches bound deletions and resume without skipping rows`() {
+        val db = Database.connect("jdbc:h2:mem:maintenance_batches;DB_CLOSE_DELAY=-1", "org.h2.Driver", "sa", "")
+        transaction(db) {
+            SchemaUtils.create(Users, Projects, AuthSessions, RequestRateBuckets, Counters, CountersQuarantine, CounterCellsV2, CounterBatchReceipts, CounterBatchReceiptsV2, EventCountsDaily)
+            repeat(450) { index -> RequestRateBuckets.insert {
+                it[key] = index.toString().padStart(64, '0'); it[expiresAt] = 0
+            } }
+        }
+        val config = AppConfig(AppConfig.Profile.CLOUD, db = DbConfig("", "", "", "", 1), auth = AuthConfig("secret", "qm", "qm", 2), rateLimit = RateLimitConfig(false, 10, 60))
+        val maintenance = DataMaintenance(db, config)
+        var before = 450L
+        repeat(5) {
+            maintenance.runBatch()
+            val after = transaction(db) { RequestRateBuckets.selectAll().count() }
+            assertTrue(before - after in 0L..200L)
+            before = after
+        }
+        assertEquals(0L, before)
+    }
+
     @Test fun `retention preserves recent data removes expired data and is repeatable`() {
         val db = Database.connect("jdbc:h2:mem:maintenance;DB_CLOSE_DELAY=-1", "org.h2.Driver", "sa", "")
         transaction(db) { SchemaUtils.create(Users, Projects, AuthSessions, RequestRateBuckets, Counters, CountersQuarantine, CounterCellsV2, CounterBatchReceipts, CounterBatchReceiptsV2, EventCountsDaily) }

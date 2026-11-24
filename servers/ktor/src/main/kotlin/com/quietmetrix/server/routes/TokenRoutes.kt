@@ -25,6 +25,7 @@ import com.quietmetrix.server.util.receiveBounded as receive
  * list, or revoke another token.
  */
 fun Routing.configureTokenRoutes() {
+    configureMcpSettingsRoutes()
     val tokenRepo by inject<AccessTokenRepository>()
 
     route("/api/v1/tokens") {

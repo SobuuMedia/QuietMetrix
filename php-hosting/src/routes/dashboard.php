@@ -1,6 +1,39 @@
 <?php
 require_once __DIR__ . '/../counterRegistryV2.php';
 
+/** One date-bounded read per report; projection decisions remain with the existing adapters. */
+final class ReportRowsV2 {
+    private array $byMetric = [];
+    private array $dimensions = [];
+    public function dimensions(string $raw): ?array {
+        if (!array_key_exists($raw, $this->dimensions)) $this->dimensions[$raw] = json_decode($raw, true);
+        return is_array($this->dimensions[$raw]) ? $this->dimensions[$raw] : null;
+    }
+    public function __construct(PDO $db, string $projectId, DateTimeImmutable $from, DateTimeImmutable $to) {
+        $q = $db->prepare('SELECT metric,day,hour,dims_hash,platform,app_version,country,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND day BETWEEN ? AND ?');
+        $q->execute([$projectId, $from->format('Y-m-d'), $to->format('Y-m-d')]);
+        while ($row = $q->fetch(PDO::FETCH_ASSOC)) $this->byMetric[$row['metric']][] = $row;
+    }
+    public function rows(array $metrics, DateTimeImmutable $from, DateTimeImmutable $to, string|array $platform, ?int $hour = -1): array {
+        $result = []; $start = $from->format('Y-m-d'); $end = $to->format('Y-m-d');
+        $rawPlatform = reportPlatformV2($platform);
+        foreach ($metrics as $metric) foreach ($this->byMetric[$metric] ?? [] as $row) {
+            if ($row['day'] < $start || $row['day'] > $end) continue;
+            if ($rawPlatform !== 'all' && $row['platform'] !== $rawPlatform) continue;
+            if ($hour === null ? (int)$row['hour'] < 0 : (int)$row['hour'] !== $hour) continue;
+            $result[] = $row;
+        }
+        return $result;
+    }
+}
+
+
+function reportDimensionsV2(string $raw, ?ReportRowsV2 $snapshot): ?array {
+    if ($snapshot !== null) return $snapshot->dimensions($raw);
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : null;
+}
+
 /** Select exactly one counter projection, with cell-by-cell fallback for rows written before
  * the projection protocol was enabled. */
 function selectCounterProjectionRows(array $rows, string|array $platform): array {
@@ -81,15 +114,19 @@ function validReportFilterV2(string $kind, string $value): bool {
 /** Count unique witnesses for one exact metric group/window. Old rows are handled conservatively
  * by using the largest per-day distinct count, never adding daily populations together. */
 function reportMetricWitnessCountV2(PDO $db, string $projectId, string $metric, array $dims, DateTimeImmutable $start, DateTimeImmutable $end, string|array $platform, array $legacyRows,
-    ?DateTimeImmutable $windowEnd = null, ?int $windowDays = null, ?DateTimeImmutable $observedStart = null, ?DateTimeImmutable $observedEnd = null): int {
+    ?DateTimeImmutable $windowEnd = null, ?int $windowDays = null, ?DateTimeImmutable $observedStart = null, ?DateTimeImmutable $observedEnd = null, ?ReportRowsV2 $snapshot = null): int {
     $checked = counterV2Validate($metric, $dims);
     if (!($checked['valid'] ?? false)) return 0;
     $windowEnd ??= $end; $days = $windowDays ?? ((int)$start->diff($end)->format('%a') + 1);
     $observedStart ??= $start; $observedEnd ??= $end;
-    $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric='witness_window_v2' AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
-    $stmt->execute([$projectId, $observedStart->format('Y-m-d'), $observedEnd->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
-    $witnesses = array_values(array_filter(selectCounterProjectionRows($stmt->fetchAll(PDO::FETCH_ASSOC), $platform), static function ($row) use ($checked, $metric, $days, $windowEnd): bool {
-        $d = json_decode($row['dims'], true);
+    if ($snapshot !== null) $rawRows = $snapshot->rows(['witness_window_v2'], $observedStart, $observedEnd, $platform);
+    else {
+        $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric='witness_window_v2' AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
+        $stmt->execute([$projectId, $observedStart->format('Y-m-d'), $observedEnd->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+        $rawRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+    $witnesses = array_values(array_filter(selectCounterProjectionRows($rawRows, $platform), static function ($row) use ($checked, $metric, $days, $windowEnd, $snapshot): bool {
+        $d = reportDimensionsV2($row['dims'], $snapshot);
         return is_array($d) && ($d['target_metric'] ?? null) === $metric && ($d['target_hash'] ?? null) === $checked['hash'] &&
             (int)($d['days'] ?? 0) === $days && ($d['end_day'] ?? null) === $windowEnd->format('Y-m-d');
     }));
@@ -130,15 +167,22 @@ function readProjectReportV2(string $projectId, array $query): array {
     $compare = $compareRaw === 'true';
     $from = $range === 'today' ? $anchor : $anchor->modify('-' . ($days - 1) . ' days');
     $db = getDb();
-    $peopleForWindow = static function (DateTimeImmutable $end, int $length, ?string $trafficScope = null) use ($db, $projectId, $platform): array {
+    $earliest = $anchor->modify('-' . ($days * 2 - 1) . ' days');
+    $snapshot = new ReportRowsV2($db, $projectId, $earliest, $anchor);
+    // The same window is read for each traffic class. Reuse its raw rows only
+    // within this report; each class must still apply its own projection.
+    $peopleWindowRows = [];
+    $peopleForWindow = static function (DateTimeImmutable $end, int $length, ?string $trafficScope = null) use ($db, $projectId, $platform, $snapshot, &$peopleWindowRows): array {
         $selection = $platform;
         if ($trafficScope !== null && is_array($selection)) $selection[2] = $trafficScope;
         $start = $end->modify('-' . ($length - 1) . ' days');
-        $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric='unique_window_v2' AND hour=-1 AND day BETWEEN ? AND ? AND (?='all' OR platform=?)");
-        $stmt->execute([$projectId, $start->format('Y-m-d'), $end->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+        $windowKey = $start->format('Y-m-d') . '/' . $end->format('Y-m-d');
+        if (!array_key_exists($windowKey, $peopleWindowRows)) {
+            $peopleWindowRows[$windowKey] = $snapshot->rows(['unique_window_v2'], $start, $end, $platform);
+        }
         $rows = [];
-        foreach (selectCounterProjectionRows($stmt->fetchAll(PDO::FETCH_ASSOC), $selection) as $row) {
-            $dims = json_decode($row['dims'], true);
+        foreach (selectCounterProjectionRows($peopleWindowRows[$windowKey], $selection) as $row) {
+            $dims = reportDimensionsV2($row['dims'], $snapshot);
             if (is_array($dims) && reportUniqueScopeV2($dims, $platform) &&
                 (int)($dims['days'] ?? 0) === $length && ($dims['end_day'] ?? null) === $end->format('Y-m-d')) $rows[] = $row;
         }
@@ -153,21 +197,16 @@ function readProjectReportV2(string $projectId, array $query): array {
     $people = $peopleForWindow($anchor, $days);
     $traffic = [];
     foreach (['detected_bot','likely_human','unclassified'] as $class) $traffic[$class] = $peopleForWindow($anchor, $days, $class);
-    $activityCells = static function (string $metric, DateTimeImmutable $start, DateTimeImmutable $end, string $resolution, ?int $hour = null) use ($db, $projectId, $platform): array {
-        $hourCondition = $resolution === 'today' ? ($hour === null ? 'hour >= 0' : 'hour = ?') : 'hour = -1';
-        $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric=? AND day BETWEEN ? AND ? AND $hourCondition AND (?='all' OR platform=?)");
-        $params = [$projectId, $metric, $start->format('Y-m-d'), $end->format('Y-m-d')];
-        if ($resolution === 'today' && $hour !== null) $params[] = $hour;
-        array_push($params, reportPlatformV2($platform), reportPlatformV2($platform));
-        $stmt->execute($params);
-        return selectCounterProjectionRows($stmt->fetchAll(PDO::FETCH_ASSOC), $platform);
+    $activityCells = static function (string $metric, DateTimeImmutable $start, DateTimeImmutable $end, string $resolution, ?int $hour = null) use ($snapshot, $platform): array {
+        $rows = $snapshot->rows([$metric], $start, $end, $platform, $resolution === 'today' ? $hour : -1);
+        return selectCounterProjectionRows($rows, $platform);
     };
-    $measureFromRows = static function (array $rows, array $eligiblePeople, string $unit, string $metric, DateTimeImmutable $start, DateTimeImmutable $end) use ($db, $projectId, $platform): array {
+    $measureFromRows = static function (array $rows, array $eligiblePeople, string $unit, string $metric, DateTimeImmutable $start, DateTimeImmutable $end) use ($db, $projectId, $platform, $snapshot): array {
         if (!$rows) return ['value' => null, 'state' => 'insufficient_data', 'unit' => $unit, 'source' => 'v2'];
         if (($eligiblePeople['state'] ?? null) !== 'reported') return ['value' => null, 'state' => $eligiblePeople['state'], 'unit' => $unit, 'source' => 'v2'];
         $groups = [];
         foreach ($rows as $row) {
-            $dims = json_decode($row['dims'], true);
+            $dims = reportDimensionsV2($row['dims'], $snapshot);
             if (!is_array($dims)) continue;
             $checked = counterV2Validate($metric, $dims);
             if (($checked['valid'] ?? false) === true) $groups[$checked['hash']][] = $row;
@@ -175,26 +214,26 @@ function readProjectReportV2(string $projectId, array $query): array {
         $value = 0; $eligibleGroups = 0;
         $days = (int)$start->diff($end)->format('%a') + 1;
         foreach ($groups as $group) {
-            $dims = json_decode($group[0]['dims'], true);
+            $dims = reportDimensionsV2($group[0]['dims'], $snapshot);
             if (!is_array($dims)) continue;
             $checked = counterV2Validate($metric, $dims);
             if (!($checked['valid'] ?? false)) continue;
-            $contributors = reportMetricWitnessCountV2($db, $projectId, $metric, $dims, $start, $end, $platform, $group);
+            $contributors = reportMetricWitnessCountV2($db, $projectId, $metric, $dims, $start, $end, $platform, $group, snapshot: $snapshot);
             if ($contributors >= 5) { $eligibleGroups++; $value += array_sum(array_map(static fn($r) => (int)$r['n'], $group)); }
         }
         if ($eligibleGroups === 0) return ['value' => null, 'state' => 'suppressed', 'unit' => $unit, 'source' => 'v2'];
         return ['value' => $value, 'state' => $value === 0 ? 'zero' : 'reported', 'unit' => $unit, 'source' => 'v2', 'contributors' => $eligiblePeople['value']];
     };
     $activityMeasure = static fn(string $metric, string $unit): array => $measureFromRows($activityCells($metric, $from, $anchor, $range), $people, $unit, $metric, $from, $anchor);
-    $durationMeasure = static function(DateTimeImmutable $start, DateTimeImmutable $end, ?int $hour = null) use ($activityCells, $range, $db, $projectId, $platform): array {
+    $durationMeasure = static function(DateTimeImmutable $start, DateTimeImmutable $end, ?int $hour = null) use ($activityCells, $range, $db, $projectId, $platform, $snapshot): array {
         $durationRows=$activityCells('visit_duration_ms_v2',$start,$end,$range,$hour);
         $completionRows=$activityCells('visit_complete_v2',$start,$end,$range,$hour);
         $samples=array_sum(array_column($completionRows,'n'));
         $empty=['value'=>null,'state'=>'insufficient_data','unit'=>'milliseconds','source'=>'v2'];
         if (!$durationRows || $samples===0) return $empty;
-        $completionDims=json_decode($completionRows[0]['dims'],true) ?: [];
-        if ($samples<5 || reportMetricWitnessCountV2($db,$projectId,'visit_complete_v2',$completionDims,$start,$end,$platform,$completionRows)<5 ||
-            reportMetricWitnessCountV2($db,$projectId,'visit_duration_ms_v2',[],$start,$end,$platform,$durationRows)<5) return array_merge($empty,['state'=>'suppressed']);
+        $completionDims=reportDimensionsV2($completionRows[0]['dims'], $snapshot) ?: [];
+        if ($samples<5 || reportMetricWitnessCountV2($db,$projectId,'visit_complete_v2',$completionDims,$start,$end,$platform,$completionRows,snapshot: $snapshot)<5 ||
+            reportMetricWitnessCountV2($db,$projectId,'visit_duration_ms_v2',[],$start,$end,$platform,$durationRows,snapshot: $snapshot)<5) return array_merge($empty,['state'=>'suppressed']);
         return ['value'=>intdiv((int)array_sum(array_column($durationRows,'n')),(int)$samples),'state'=>'reported','unit'=>'milliseconds','source'=>'v2','contributors'=>$samples];
     };
     $visitDuration=$durationMeasure($from,$anchor);
@@ -206,15 +245,14 @@ function readProjectReportV2(string $projectId, array $query): array {
         'crashes' => $activityMeasure('crash_v2', 'crashes'),
         'visit_duration' => $visitDuration,
     ];
-    $makePeopleBins = static function (string $binRange, DateTimeImmutable $start, DateTimeImmutable $end, ?int $hourLimit = null) use ($today, $db, $projectId, $platform, $peopleForWindow): array {
+    $makePeopleBins = static function (string $binRange, DateTimeImmutable $start, DateTimeImmutable $end, ?int $hourLimit = null) use ($today, $db, $projectId, $platform, $peopleForWindow, $snapshot): array {
         $bins = [];
         if ($binRange === 'today') {
         $lastHour = $hourLimit ?? ($start->format('Y-m-d') === $today->format('Y-m-d') ? (int)gmdate('G') : 23);
         for ($hour = 0; $hour <= $lastHour; $hour++) {
-            $hourQuery = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric='unique_hour_v2' AND day=? AND hour=? AND (?='all' OR platform=?)");
-            $hourQuery->execute([$projectId, $start->format('Y-m-d'), $hour, reportPlatformV2($platform), reportPlatformV2($platform)]);
-            $rows = array_values(array_filter(selectCounterProjectionRows($hourQuery->fetchAll(PDO::FETCH_ASSOC), $platform), static function ($row) use ($platform): bool {
-                $dims = json_decode($row['dims'], true);
+            $hourRows = $snapshot->rows(['unique_hour_v2'], $start, $start, $platform, $hour);
+            $rows = array_values(array_filter(selectCounterProjectionRows($hourRows, $platform), static function ($row) use ($platform, $snapshot): bool {
+                $dims = reportDimensionsV2($row['dims'], $snapshot);
                 return is_array($dims) && reportUniqueScopeV2($dims, $platform);
             }));
             $witnesses = array_sum(array_map(static fn($row) => (int)$row['contributors'], $rows));
@@ -302,20 +340,24 @@ function readProjectReportV2(string $projectId, array $query): array {
             'screen_views' => $activityMeasure('screen_view_v2', 'views'),
             'transitions' => $activityMeasure('screen_transition_v2', 'transitions'),
         ],
-        'retention' => reportRetentionMeasuresV2($db, $projectId, $from, $anchor, $platform),
-        'retention_cohorts' => reportRetentionCohortsV2($db, $projectId, $from, $anchor, $platform),
-        'comparison_retention_cohorts' => $compare ? reportRetentionCohortsV2($db, $projectId, $previousFrom, $previousTo, $platform) : [],
-        'definitions' => reportDefinitionCatalogV2($db, $projectId, $from, $anchor, $platform),
+        'retention' => reportRetentionMeasuresV2($db, $projectId, $from, $anchor, $platform, $snapshot),
+        'retention_cohorts' => reportRetentionCohortsV2($db, $projectId, $from, $anchor, $platform, $snapshot),
+        'comparison_retention_cohorts' => $compare ? reportRetentionCohortsV2($db, $projectId, $previousFrom, $previousTo, $platform, $snapshot) : [],
+        'definitions' => reportDefinitionCatalogV2($db, $projectId, $from, $anchor, $platform, $snapshot),
     ];
 }
 
-function reportRetentionCohortsV2(PDO $db, string $projectId, DateTimeImmutable $from, DateTimeImmutable $to, string|array $platform): array {
-    $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric IN ('retention_entry_v2','retention_return_v2') AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
-    $stmt->execute([$projectId, $from->format('Y-m-d'), $to->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+function reportRetentionCohortsV2(PDO $db, string $projectId, DateTimeImmutable $from, DateTimeImmutable $to, string|array $platform, ?ReportRowsV2 $snapshot = null): array {
+    if ($snapshot !== null) $rawRows = $snapshot->rows(['retention_entry_v2','retention_return_v2'], $from, $to, $platform);
+    else {
+        $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric IN ('retention_entry_v2','retention_return_v2') AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
+        $stmt->execute([$projectId, $from->format('Y-m-d'), $to->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+        $rawRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
     $entries = [];
     $returns = [];
-    foreach (selectCounterProjectionRows($stmt->fetchAll(PDO::FETCH_ASSOC), $platform) as $row) {
-        $dims = json_decode($row['dims'], true);
+    foreach (selectCounterProjectionRows($rawRows, $platform) as $row) {
+        $dims = reportDimensionsV2($row['dims'], $snapshot);
         if (!is_array($dims)) continue;
         $entry = $dims['entry_day'] ?? null;
         if (!is_string($entry) || $entry < $from->format('Y-m-d') || $entry > $to->format('Y-m-d')) continue;
@@ -346,14 +388,18 @@ function reportRetentionCohortsV2(PDO $db, string $projectId, DateTimeImmutable 
     return $result;
 }
 
-function reportDefinitionCatalogV2(PDO $db, string $projectId, DateTimeImmutable $from, DateTimeImmutable $to, string|array $platform): array {
-    $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,contributors FROM counter_cells_v2 WHERE project_id=? AND metric IN ('screen_view_v2','event_v2') AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
-    $stmt->execute([$projectId, $from->format('Y-m-d'), $to->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+function reportDefinitionCatalogV2(PDO $db, string $projectId, DateTimeImmutable $from, DateTimeImmutable $to, string|array $platform, ?ReportRowsV2 $snapshot = null): array {
+    if ($snapshot !== null) $rawRows = $snapshot->rows(['screen_view_v2','event_v2'], $from, $to, $platform);
+    else {
+        $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,contributors FROM counter_cells_v2 WHERE project_id=? AND metric IN ('screen_view_v2','event_v2') AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
+        $stmt->execute([$projectId, $from->format('Y-m-d'), $to->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+        $rawRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
     $totals = ['screens' => [], 'events' => []];
-    $rows = selectCounterProjectionRows($stmt->fetchAll(PDO::FETCH_ASSOC), $platform);
+    $rows = selectCounterProjectionRows($rawRows, $platform);
     $groups = [];
     foreach ($rows as $row) {
-        $dims = json_decode($row['dims'], true);
+        $dims = reportDimensionsV2($row['dims'], $snapshot);
         if (!is_array($dims)) continue;
         $target = $row['metric'] === 'screen_view_v2' ? 'screens' : 'events';
         $label = $dims[$target === 'screens' ? 'screen' : 'name'] ?? null;
@@ -366,7 +412,7 @@ function reportDefinitionCatalogV2(PDO $db, string $projectId, DateTimeImmutable
             foreach ($groupsByDims as $cells) {
                 $row = $cells[0][0]; $dims = $cells[0][1]; $metric = $row['metric'];
                 $cellRows = array_map(static fn($pair) => $pair[0], $cells);
-                if (reportMetricWitnessCountV2($db, $projectId, $metric, $dims, $from, $to, $platform, $cellRows) >= 5) $totals[$target][$label] = true;
+                if (reportMetricWitnessCountV2($db, $projectId, $metric, $dims, $from, $to, $platform, $cellRows, snapshot: $snapshot) >= 5) $totals[$target][$label] = true;
             }
         }
     }
@@ -379,13 +425,17 @@ function reportDefinitionCatalogV2(PDO $db, string $projectId, DateTimeImmutable
 }
 
 /** Mature entry cohorts only; a missing return row is a true zero only for a mature cohort. */
-function reportRetentionMeasuresV2(PDO $db, string $projectId, DateTimeImmutable $from, DateTimeImmutable $to, string|array $platform): array {
-    $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric IN ('retention_entry_v2','retention_return_v2') AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
-    $stmt->execute([$projectId, $from->format('Y-m-d'), $to->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+function reportRetentionMeasuresV2(PDO $db, string $projectId, DateTimeImmutable $from, DateTimeImmutable $to, string|array $platform, ?ReportRowsV2 $snapshot = null): array {
+    if ($snapshot !== null) $rawRows = $snapshot->rows(['retention_entry_v2','retention_return_v2'], $from, $to, $platform);
+    else {
+        $stmt = $db->prepare("SELECT metric,day,hour,dims_hash,platform,segment_kind,segment_value,dims,n,contributors FROM counter_cells_v2 WHERE project_id=? AND metric IN ('retention_entry_v2','retention_return_v2') AND day BETWEEN ? AND ? AND hour=-1 AND (?='all' OR platform=?)");
+        $stmt->execute([$projectId, $from->format('Y-m-d'), $to->format('Y-m-d'), reportPlatformV2($platform), reportPlatformV2($platform)]);
+        $rawRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
     $entries = [];
     $returns = [];
-    foreach (selectCounterProjectionRows($stmt->fetchAll(PDO::FETCH_ASSOC), $platform) as $row) {
-        $dims = json_decode($row['dims'], true);
+    foreach (selectCounterProjectionRows($rawRows, $platform) as $row) {
+        $dims = reportDimensionsV2($row['dims'], $snapshot);
         if (!is_array($dims)) continue;
         $entry = $dims['entry_day'] ?? null;
         if (!is_string($entry) || $entry < $from->format('Y-m-d') || $entry > $to->format('Y-m-d')) continue;

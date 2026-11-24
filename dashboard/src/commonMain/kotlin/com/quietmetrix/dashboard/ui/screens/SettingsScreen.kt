@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +70,8 @@ import com.quietmetrix.dashboard.resources.settings_about_title
 import com.quietmetrix.dashboard.resources.settings_appearance
 import com.quietmetrix.dashboard.resources.settings_demo_explanation
 import com.quietmetrix.dashboard.resources.settings_demo_title
+import com.quietmetrix.dashboard.resources.settings_mcp_admin_detail
+import com.quietmetrix.dashboard.resources.settings_mcp_admin_title
 import com.quietmetrix.dashboard.resources.settings_refresh
 import com.quietmetrix.dashboard.resources.settings_server_mode
 import com.quietmetrix.dashboard.resources.settings_theme_dark
@@ -130,9 +133,11 @@ internal fun settingsColumnsLayoutFor(sizeClass: WindowSizeClass): WindowSizeCla
 /** Loads admin tokens and hosts settings using the authenticated view model. */
 @Composable
 internal fun SettingsTab(viewModel: DashboardViewModel, state: DashboardState, sizeClass: WindowSizeClass) {
-    LaunchedEffect(state.isAdmin) { if (state.isAdmin) viewModel.loadTokens() }
-    SettingsContent(state, viewModel::checkServerConnection, viewModel::refresh, viewModel::createToken,
-        viewModel::revokeToken, viewModel::setDemoMode, viewModel::loadTokens, { viewModel.showTabInfo(NavDestination.Settings) }, sizeClass)
+    LaunchedEffect(state.user?.id, state.isAdmin) {
+        if (state.isAdmin) { viewModel.loadTokens(); viewModel.loadMcpSettings() }
+    }
+    SettingsContent(state, { viewModel.checkServerConnection(); if (state.isAdmin && !state.mcpSettingsLoaded) viewModel.loadMcpSettings() }, viewModel::refresh, viewModel::createToken,
+        viewModel::revokeToken, viewModel::setDemoMode, viewModel::loadTokens, { viewModel.showTabInfo(NavDestination.Settings) }, sizeClass, viewModel::setMcpAdminEnabled)
 }
 
 /** Renders appearance, tooling and server settings without performing network work during composition. */
@@ -147,6 +152,7 @@ internal fun SettingsContent(
     onRetryTokens: () -> Unit,
     onInfo: () -> Unit = {},
     sizeClass: WindowSizeClass = WindowSizeClass.Expanded,
+    onMcpAdminEnabled: (Boolean) -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
     MaxWidthContainer(sizeClass = sizeClass, modifier = Modifier.fillMaxSize()) {
@@ -158,7 +164,7 @@ internal fun SettingsContent(
             ResponsiveRowOrColumn(sizeClass = settingsColumnsLayoutFor(sizeClass), spacing = 16.dp) {
                 Column(Modifier.fillSlot(1.5f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (state.isAdmin) AccessTokensCard(state, onCreateToken, onRevokeToken, onRetryTokens)
-                    McpConnectionCard(state, onCheckConnection)
+                    McpConnectionCard(state, onCheckConnection, onMcpAdminEnabled)
                 }
                 Column(Modifier.fillSlot(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     AppearanceCard()
@@ -197,7 +203,7 @@ internal fun SettingsContent(
 
 /** Shows measured API reachability and the real stdio MCP configuration with a token placeholder. */
 @Composable
-private fun McpConnectionCard(state: DashboardState, onCheckConnection: () -> Unit) {
+private fun McpConnectionCard(state: DashboardState, onCheckConnection: () -> Unit, onMcpAdminEnabled: (Boolean) -> Unit) {
     DashboardCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,6 +219,21 @@ private fun McpConnectionCard(state: DashboardState, onCheckConnection: () -> Un
             }
             Pill(stringResource(label), if (state.serverConnection == ServerConnection.Online) PillVariant.Lime else PillVariant.Neutral)
             Text(stringResource(Res.string.management_mcp_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.isAdmin) {
+                val adminLabel = stringResource(Res.string.settings_mcp_admin_title)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(adminLabel, style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(Res.string.settings_mcp_admin_detail), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = state.mcpAdminEnabled,
+                        onCheckedChange = onMcpAdminEnabled,
+                        enabled = state.mcpSettingsLoaded && !state.mcpSettingsSaving,
+                        modifier = Modifier.handCursor().semantics { contentDescription = adminLabel },
+                    )
+                }
+            }
             CopyableManagementValue(mcpClientConfiguration(state.serverBaseUrl), stringResource(Res.string.action_copy))
             OutlinedButton(onClick = onCheckConnection, enabled = state.serverConnection != ServerConnection.Checking, modifier = Modifier.handCursor()) { MaterialText(stringResource(Res.string.management_check_connection)) }
         }

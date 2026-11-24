@@ -157,9 +157,7 @@ function handleFunnelsList(string $projectId): void {
  * → creates a funnel. Admin or developer only.
  */
 function handleFunnelsCreate(string $projectId): void {
-    $session = requireSession();
-    requireProjectAccess($session, $projectId);
-    requireRole($session, ['admin', 'developer']);
+    $session = requireAnalyticsManagementAccess($projectId);
 
     $body = getJsonBody();
     $definition = [
@@ -218,9 +216,7 @@ function handleFunnelsCreate(string $projectId): void {
  * is skipped by SDK auto-registration so an analyst's edit is never silently overwritten).
  */
 function handleFunnelUpdate(string $projectId, string $funnelKey): void {
-    $session = requireSession();
-    requireProjectAccess($session, $projectId);
-    requireRole($session, ['admin', 'developer']);
+    $session = requireAnalyticsManagementAccess($projectId);
 
     $existing = findFunnelRow($projectId, $funnelKey);
     if ($existing === null) {

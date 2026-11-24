@@ -78,6 +78,11 @@ class CounterV2RepositoryTest {
             ),
         )
         assertEquals(repo.canonicalPayloadHash(request), repo.canonicalPayloadHash(request.copy(items = request.items.reversed())))
+        // Fixed PHP/Kotlin vector includes the existing nullable traffic_class field.
+        val vector = request.copy(items = request.items.mapIndexed { index, item ->
+            item.copy(day = if (index == 0) "2026-10-04" else "2026-10-05")
+        })
+        assertEquals("6a323c99bebd9e6bb10c265c3845a5dc2a8b0cd833003c23dea87e6ccd3b9ff3", repo.canonicalPayloadHash(vector))
         assertEquals(CounterV2Repository.Result.Accepted(2, false), repo.apply(pid, request, "a".repeat(32)))
         assertEquals(CounterV2Repository.Result.Accepted(2, true), repo.apply(pid, request, "b".repeat(32)))
         val rows = transaction(db) { CounterCellsV2.selectAll().toList() }

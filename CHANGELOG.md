@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- Add an accessible eye-icon password visibility control to dashboard sign-in.
+- Reduce dashboard startup work with lightweight project loading, shared Overview reports,
+  batched analytics reads in both backends, and bounded maintenance. PHP installations
+  now skip completed schema upgrades on ordinary requests.
 - Accept existing legacy-namespace funnel revision zero on both v2 ingest backends,
   preventing atomic rejection of otherwise valid browser counter batches.
 

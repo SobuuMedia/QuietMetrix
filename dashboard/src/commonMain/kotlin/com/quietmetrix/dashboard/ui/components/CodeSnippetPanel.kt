@@ -1,5 +1,6 @@
 package com.quietmetrix.dashboard.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,8 +50,13 @@ internal fun CodeSnippetPanel(experiment: ExperimentDto, onExplain: () -> Unit, 
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 SnippetLanguage.entries.forEach { option ->
-                    TextButton(onClick = { language = option }, modifier = Modifier.handCursor()) {
-                        MaterialText(if (language == option) "• ${option.label}" else option.label)
+                    TextButton(onClick = { language = option }, modifier = Modifier.handCursor(),
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, if (language == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = if (language == option) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            contentColor = if (language == option) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)) {
+                        MaterialText(option.label)
                     }
                 }
             }

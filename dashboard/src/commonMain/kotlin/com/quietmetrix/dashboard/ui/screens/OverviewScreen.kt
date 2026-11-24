@@ -900,7 +900,7 @@ internal fun DailyVolumeSection(
                 DailyVolumeMetric.Actions -> if (hasReport) agg?.v2Actions else agg?.totals?.events
             }
             metricCount?.let { count ->
-                Text("$metricName · ${formatCount(count)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$metricName · ${formatCount(count.toLong())}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (compare) {
                 Text(stringResource(Res.string.comparison_current) + " / " + stringResource(Res.string.comparison_previous),

@@ -41,7 +41,7 @@ class ExperimentService(
     /** Active tests and shipped rollouts, projected by toConfigDto for the SDK endpoint. */
     fun activeConfig(projectId: Long): List<ExperimentRecord> = repo.listActive(projectId)
 
-    fun create(projectId: Long, request: CreateExperimentRequest): ExperimentOutcome<ExperimentRecord> {
+    fun create(projectId: Long, request: CreateExperimentRequest, createdBy: String? = null, creationSource: String? = null): ExperimentOutcome<ExperimentRecord> {
         val definition = ExperimentDefinition(
             experimentKey = request.key,
             name = request.name,
@@ -79,7 +79,7 @@ class ExperimentService(
             )
         }
 
-        return ExperimentOutcome.Ok(repo.create(projectId, definition))
+        return ExperimentOutcome.Ok(repo.create(projectId, definition, createdBy, creationSource))
     }
 
     fun update(projectId: Long, experimentKey: String, request: UpdateExperimentRequest): ExperimentOutcome<ExperimentRecord> {

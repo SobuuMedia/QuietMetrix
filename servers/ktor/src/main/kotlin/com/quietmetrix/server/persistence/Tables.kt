@@ -9,6 +9,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 object Users : Table("users") {
+    val mcpAdminEnabled = bool("mcp_admin_enabled").default(false)
     val id = long("id").autoIncrement()
     val email = varchar("email", 255).uniqueIndex()
     val passwordHash = varchar("password_hash", 255)
@@ -273,6 +274,8 @@ object Experiments : Table("experiments") {
     val matchMode = varchar("match_mode", 8).default("all")
     val goalEvent = varchar("goal_event", 64).nullable()
     val iconKey = varchar("icon_key", 32).nullable()
+    val createdBy = varchar("created_by", 64).nullable()
+    val creationSource = varchar("creation_source", 32).nullable()
     val createdAt = datetime("created_at").clientDefault { LocalDateTime.now() }
     val updatedAt = datetime("updated_at").clientDefault { LocalDateTime.now() }
     val startedAt = datetime("started_at").nullable()

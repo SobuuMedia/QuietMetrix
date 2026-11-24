@@ -63,6 +63,7 @@ import org.jetbrains.compose.resources.stringResource
 import com.quietmetrix.dashboard.ui.components.SelectableText as Text
 
 /** Declared variants, honest unavailable previews, a confidence meter and opt-in raw statistics. */
+@OptIn(kotlin.time.ExperimentalTime::class)
 @Composable
 internal fun ExperimentResultsPanel(state: DashboardState, experiment: ExperimentDto, sizeClass: WindowSizeClass) {
     val results = currentExperimentResults(state, experiment)
@@ -74,6 +75,22 @@ internal fun ExperimentResultsPanel(state: DashboardState, experiment: Experimen
     val colors = LocalExtendedColors.current
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(experiment.name, style = MaterialTheme.typography.headlineSmall)
+        DashboardCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Experiment details", style = MaterialTheme.typography.titleSmall)
+                Text("Created: ${experiment.createdAt ?: "Unknown"}", style = MaterialTheme.typography.bodySmall)
+                Text("Created by: ${experiment.createdBy?.let { "User $it" } ?: "Unknown"}", style = MaterialTheme.typography.bodySmall)
+                Text("Creation method: ${when (experiment.creationSource) { "dashboard" -> "Dashboard session"; "api_token" -> "API token (automation / CLI / AI)"; else -> "Unknown" }}", style = MaterialTheme.typography.bodySmall)
+                Text("Started: ${experiment.startedAt ?: "Not started"}", style = MaterialTheme.typography.bodySmall)
+                experiment.endedAt?.let { Text("Ended: $it", style = MaterialTheme.typography.bodySmall) }
+                val elapsed = runCatching {
+                    val start = kotlin.time.Instant.parse(experiment.startedAt ?: return@runCatching null)
+                    val end = experiment.endedAt?.let { kotlin.time.Instant.parse(it) } ?: kotlin.time.Clock.System.now()
+                    (end - start).inWholeHours.coerceAtLeast(0)
+                }.getOrNull()
+                elapsed?.let { Text("Elapsed since first start: ${it / 24} days, ${it % 24} hours", style = MaterialTheme.typography.bodySmall) }
+            }
+        }
         if (results?.basis == "since_revision_started") {
             Text(stringResource(Res.string.experiment_revision_cumulative_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

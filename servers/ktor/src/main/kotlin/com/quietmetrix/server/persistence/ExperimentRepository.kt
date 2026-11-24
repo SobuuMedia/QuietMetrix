@@ -26,6 +26,8 @@ data class ExperimentRecord(
     val trafficPercent: Int,
     val variants: List<VariantSpec>,
     val countries: List<String>?,
+    val createdBy: String? = null,
+    val creationSource: String? = null,
     val createdAt: String,
     val updatedAt: String,
     val startedAt: String?,
@@ -71,7 +73,7 @@ class ExperimentRepository(private val database: Database) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Creates a `draft` experiment. Caller must have already validated [definition]. */
-    fun create(projectId: Long, definition: ExperimentDefinition): ExperimentRecord {
+    fun create(projectId: Long, definition: ExperimentDefinition, createdBy: String? = null, creationSource: String? = null): ExperimentRecord {
         val now = LocalDateTime.now()
         transaction(database) {
             Experiments.insert {
@@ -91,6 +93,8 @@ class ExperimentRepository(private val database: Database) {
                 it[matchMode] = definition.matchMode
                 it[goalEvent] = definition.goalEvent
                 it[iconKey] = definition.iconKey
+                it[Experiments.createdBy] = createdBy
+                it[Experiments.creationSource] = creationSource
                 it[createdAt] = now
                 it[updatedAt] = now
             }
@@ -195,5 +199,7 @@ class ExperimentRepository(private val database: Database) {
         matchMode = row[Experiments.matchMode],
         goalEvent = row[Experiments.goalEvent],
         iconKey = row[Experiments.iconKey],
+        createdBy = row[Experiments.createdBy],
+        creationSource = row[Experiments.creationSource],
     )
 }

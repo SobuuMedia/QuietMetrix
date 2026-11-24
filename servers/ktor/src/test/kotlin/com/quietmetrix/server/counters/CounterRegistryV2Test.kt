@@ -5,6 +5,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 class CounterRegistryV2Test {
+    @Test fun `legacy SDK revision zero is compatible without allowing zero managed revisions`() {
+        val dims = mapOf("namespace" to "legacy", "f" to "website_store_click", "revision" to "0", "step" to "1", "entry_day" to "2026-11-14")
+        assertIs<CounterRegistryV2.Result.Accepted>(CounterRegistryV2.validate("funnel_step_v2", dims))
+        for (namespace in listOf("app", "dashboard")) {
+            assertIs<CounterRegistryV2.Result.Rejected>(CounterRegistryV2.validate("funnel_step_v2", dims + ("namespace" to namespace)))
+        }
+        assertIs<CounterRegistryV2.Result.Rejected>(CounterRegistryV2.validate("funnel_step_v2", dims + ("revision" to "-1")))
+        assertIs<CounterRegistryV2.Result.Accepted>(CounterRegistryV2.validate("funnel_step_v2", dims + mapOf("namespace" to "dashboard", "revision" to "1")))
+    }
     @Test fun `validates exact registered shapes and hashes sorted keys consistently`() {
         val first = CounterRegistryV2.validate("screen_view_v2", linkedMapOf("screen" to "home"))
         val reordered = CounterRegistryV2.validate("screen_view_v2", linkedMapOf("screen" to "home"))

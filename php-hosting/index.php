@@ -247,6 +247,13 @@ if ($method === 'GET' && $uri === '/api/v2/sdk/experiments') {
     exit;
 }
 
+// Account-owned MCP delegation remains dashboard-session-only.
+if (in_array($method, ['GET', 'PATCH'], true) && $uri === '/api/v1/settings/mcp') {
+    require_once __DIR__ . '/src/routes/mcpSettings.php';
+    if ($method === 'GET') handleMcpSettingsGet(); else handleMcpSettingsUpdate();
+    exit;
+}
+
 // ---- Access tokens (agents/CLIs; session auth only — see docs/agents/setup.md) ----
 
 if ($method === 'POST' && $uri === '/api/v1/tokens') {

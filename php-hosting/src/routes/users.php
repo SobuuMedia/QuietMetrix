@@ -90,7 +90,7 @@ function handleUserUpdateRole(string $userId): void {
         return;
     }
 
-    getDb()->prepare('UPDATE users SET role = ? WHERE id = ?')->execute([$role, $userId]);
+    getDb()->prepare("UPDATE users SET role = ?, mcp_admin_enabled = CASE WHEN ? = 'admin' THEN mcp_admin_enabled ELSE 0 END WHERE id = ?")->execute([$role, $role, $userId]);
     jsonResponse(200, ['ok' => true]);
 }
 

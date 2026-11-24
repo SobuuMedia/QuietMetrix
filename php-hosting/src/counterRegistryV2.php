@@ -58,7 +58,9 @@ function counterV2Validate(string $metric, array $dims): array {
         if (!$validDate('entry_day') || !in_array($dims['age_day'], ['1','3','7','14','30'], true)) return ['valid' => false, 'reason' => 'retention_return_invalid'];
     } elseif ($metric === 'funnel_step_v2') {
         $revision = filter_var($dims['revision'], FILTER_VALIDATE_INT); $step = filter_var($dims['step'], FILTER_VALIDATE_INT);
-        if (!$validDate('entry_day') || $revision === false || $revision < 1 || $step === false || $step < 1 || $step > 10) return ['valid' => false, 'reason' => 'funnel_step_invalid'];
+        // Deprecated SDK funnels have always used the legacy namespace at revision zero.
+        $minimumRevision = $dims['namespace'] === 'legacy' ? 0 : 1;
+        if (!$validDate('entry_day') || $revision === false || $revision < $minimumRevision || $step === false || $step < 1 || $step > 10) return ['valid' => false, 'reason' => 'funnel_step_invalid'];
     } elseif (in_array($metric, ['experiment_exposure_v2','experiment_goal_v2'], true)) {
         $revision = filter_var($dims['revision'], FILTER_VALIDATE_INT);
         if ($revision === false || $revision < 1 || !in_array($dims['variant'], ['a','b'], true)) return ['valid' => false, 'reason' => 'experiment_cell_invalid'];

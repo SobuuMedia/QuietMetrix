@@ -47,7 +47,8 @@ import com.quietmetrix.server.util.receiveBounded as receive
 
 /**
  * A/B testing experiment routes: dashboard CRUD + results (`/api/v1/projects/{id}/experiments…`,
- * JWT session or a `analytics:read`-scoped PAT for reads, JWT `admin`/`developer` for writes —
+ * JWT session or an `analytics:read`-scoped PAT for reads; create/edit also accepts an admin account
+ * opt-in PAT, while deletion remains session-only —
  * mirrors [configureFunnelRoutes] exactly) and the SDK-facing config fetch
  * (`GET /api/v1/experiments/config`, `X-QM-Api-Key` authenticated like `/api/v1/counters`).
  */
@@ -92,8 +93,8 @@ fun Routing.configureExperimentRoutes() {
     }
 
     /** Same resolution as [resolveProjectId] but generalized to an already-resolved [ApiPrincipal]
-     *  (session or PAT), for read-only endpoints. Mirrors FunnelRoutes' resolveProjectIdForRead(). */
-    suspend fun ApplicationCall.resolveProjectIdForRead(principal: ApiPrincipal): Long? {
+     *  (session or PAT), for read-only endpoints. Mirrors FunnelRoutes' resolveAccessibleProjectId(). */
+    suspend fun ApplicationCall.resolveAccessibleProjectId(principal: ApiPrincipal): Long? {
         val projectIdStr = parameters["projectId"] ?: run {
             respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing projectId"))
             return null
@@ -120,7 +121,7 @@ fun Routing.configureExperimentRoutes() {
 
     route("/api/v1/projects/{projectId}/experiments") {
         // Read-only: dashboard session JWT or a `analytics:read`-scoped PAT. Write endpoints
-        // (create/edit/delete) below stay JWT-only.
+        // create/edit also accepts opted-in analytics PATs; deletion stays JWT-only.
         get {
             val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
                 call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header"))
@@ -130,7 +131,7 @@ fun Routing.configureExperimentRoutes() {
                 call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "This token cannot read analytics"))
                 return@get
             }
-            val projectId = call.resolveProjectIdForRead(principal) ?: return@get
+            val projectId = call.resolveAccessibleProjectId(principal) ?: return@get
             val result = service.list(projectId)
             call.respond(ExperimentsResponse(result.experiments.map { it.toDto() }, result.limit))
         }
@@ -144,7 +145,7 @@ fun Routing.configureExperimentRoutes() {
                 call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "This token cannot read analytics"))
                 return@get
             }
-            val projectId = call.resolveProjectIdForRead(principal) ?: return@get
+            val projectId = call.resolveAccessibleProjectId(principal) ?: return@get
             val userId = principal.userId.toString()
             if (!rateLimiter.tryConsume("dashboard:$userId")) {
                 call.response.header("Retry-After", "60")
@@ -196,52 +197,59 @@ fun Routing.configureExperimentRoutes() {
             )
         }
 
-        // Write endpoints stay JWT-only — a PAT can never modify an experiment.
+        // Create/edit accepts explicit MCP delegation; deletion remains JWT-only.
+        post {
+            val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
+                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header"))
+                return@post
+            }
+            if (!principal.canManageAnalytics()) {
+                call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "You do not have permission to create experiments"))
+                return@post
+            }
+            val projectId = call.resolveAccessibleProjectId(principal) ?: return@post
+            val request = try {
+                call.receive<CreateExperimentRequest>()
+            } catch (exception: Exception) {
+            if (exception is com.quietmetrix.server.util.RequestTooLarge || exception is com.quietmetrix.server.util.RequestBodyTimedOut) throw exception
+                call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_json", "Request body is not valid JSON"))
+                return@post
+            }
+            when (val outcome = service.create(projectId, request, principal.userId.toString(),
+                if (principal is ApiPrincipal.Session) "dashboard" else "api_token")) {
+                is ExperimentOutcome.Ok -> call.respond(HttpStatusCode.Created, outcome.value.toDto())
+                is ExperimentOutcome.Error -> call.respond(outcome.toStatus(), ErrorResponse(outcome.code, outcome.message))
+            }
+        }
+
+        patch("/{key}") {
+            val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
+                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header"))
+                return@patch
+            }
+            if (!principal.canManageAnalytics()) {
+                call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "You do not have permission to edit experiments"))
+                return@patch
+            }
+            val projectId = call.resolveAccessibleProjectId(principal) ?: return@patch
+            val key = call.parameters["key"] ?: run {
+                call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing key"))
+                return@patch
+            }
+            val request = try {
+                call.receive<UpdateExperimentRequest>()
+            } catch (exception: Exception) {
+            if (exception is com.quietmetrix.server.util.RequestTooLarge || exception is com.quietmetrix.server.util.RequestBodyTimedOut) throw exception
+                call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_json", "Request body is not valid JSON"))
+                return@patch
+            }
+            when (val outcome = service.update(projectId, key, request)) {
+                is ExperimentOutcome.Ok -> call.respond(outcome.value.toDto())
+                is ExperimentOutcome.Error -> call.respond(outcome.toStatus(), ErrorResponse(outcome.code, outcome.message))
+            }
+        }
+
         authenticate("auth-jwt") {
-            post {
-                val projectId = call.resolveProjectId() ?: return@post
-                val principal = call.principal<JWTPrincipal>() ?: return@post
-                if (principal.roleClaim() !in setOf("admin", "developer")) {
-                    call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "You do not have permission to create experiments"))
-                    return@post
-                }
-                val request = try {
-                    call.receive<CreateExperimentRequest>()
-                } catch (exception: Exception) {
-                if (exception is com.quietmetrix.server.util.RequestTooLarge || exception is com.quietmetrix.server.util.RequestBodyTimedOut) throw exception
-                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_json", "Request body is not valid JSON"))
-                    return@post
-                }
-                when (val outcome = service.create(projectId, request)) {
-                    is ExperimentOutcome.Ok -> call.respond(HttpStatusCode.Created, outcome.value.toDto())
-                    is ExperimentOutcome.Error -> call.respond(outcome.toStatus(), ErrorResponse(outcome.code, outcome.message))
-                }
-            }
-
-            patch("/{key}") {
-                val projectId = call.resolveProjectId() ?: return@patch
-                val principal = call.principal<JWTPrincipal>() ?: return@patch
-                if (principal.roleClaim() !in setOf("admin", "developer")) {
-                    call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "You do not have permission to edit experiments"))
-                    return@patch
-                }
-                val key = call.parameters["key"] ?: run {
-                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing key"))
-                    return@patch
-                }
-                val request = try {
-                    call.receive<UpdateExperimentRequest>()
-                } catch (exception: Exception) {
-                if (exception is com.quietmetrix.server.util.RequestTooLarge || exception is com.quietmetrix.server.util.RequestBodyTimedOut) throw exception
-                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_json", "Request body is not valid JSON"))
-                    return@patch
-                }
-                when (val outcome = service.update(projectId, key, request)) {
-                    is ExperimentOutcome.Ok -> call.respond(outcome.value.toDto())
-                    is ExperimentOutcome.Error -> call.respond(outcome.toStatus(), ErrorResponse(outcome.code, outcome.message))
-                }
-            }
-
             delete("/{key}") {
                 val projectId = call.resolveProjectId() ?: return@delete
                 val principal = call.principal<JWTPrincipal>() ?: return@delete

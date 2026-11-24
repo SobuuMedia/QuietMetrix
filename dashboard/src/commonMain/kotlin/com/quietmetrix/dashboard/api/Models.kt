@@ -496,6 +496,8 @@ data class ExperimentDto(
     @SerialName("traffic_percent") val trafficPercent: Int = 100,
     val variants: List<VariantDto> = emptyList(),
     val countries: List<String>? = null,
+    @SerialName("created_by") val createdBy: String? = null,
+    @SerialName("creation_source") val creationSource: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("started_at") val startedAt: String? = null,
     @SerialName("ended_at") val endedAt: String? = null,
@@ -600,3 +602,6 @@ data class AiAnswer(val answer: String, val sources: List<String> = emptyList())
 /** Summary mode distinguishes computed text from generated text. */
 @Serializable
 data class AiInsight(val text: String, val mode: String, val sources: List<String> = emptyList(), val generated_at: String)
+
+@Serializable
+data class McpAdminSettings(@SerialName("admin_enabled") val adminEnabled: Boolean)

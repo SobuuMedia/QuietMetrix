@@ -38,7 +38,7 @@ function handleProjectsList(): void {
             : (json_decode((string)($project['declared_platforms'] ?? '[]'), true) ?: []);
     }
     unset($project);
-    attachProjectActivitySummaries($projects);
+    if (($_GET['include_activity'] ?? 'true') !== 'false') attachProjectActivitySummaries($projects);
     jsonResponse(200, ['projects' => $projects]);
 }
 
@@ -56,7 +56,7 @@ function attachProjectActivitySummaries(array &$projects): void {
         foreach ($q->fetchAll() as $row) if (isset($byId[(string)$row['project_id']])) {
             $key = (string)$row['project_id']; $byId[$key]['last'] = $row['last_received_at'];
         }
-        $q = getDb()->prepare("SELECT project_id,dims,contributors FROM counter_cells_v2 WHERE metric='unique_window_v2' AND hour=-1 AND segment_kind='global' AND segment_value='all' AND project_id IN ($marks)");
+        $q = getDb()->prepare("SELECT project_id,dims,SUM(contributors) AS contributors FROM counter_cells_v2 WHERE metric='unique_window_v2' AND hour=-1 AND segment_kind='global' AND segment_value='all' AND project_id IN ($marks) GROUP BY project_id,dims");
         $q->execute($ids);
         $windows = [];
         foreach ($q->fetchAll() as $row) {

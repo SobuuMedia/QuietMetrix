@@ -15,7 +15,6 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
-import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -82,11 +81,33 @@ internal fun selectCounterProjection(rows: List<ResultRow>, selection: ReportSel
 class ProjectReportRepository(private val database: Database) {
     fun read(projectId: Long, range: String, anchor: LocalDate, platform: String, compare: Boolean = false,
         filterKind: String = "platform", filterValue: String = platform, trafficScope: String = "all"): ProjectReportResponse =
-        readSelected(projectId, range, anchor, ReportSelection(filterKind, filterValue, trafficScope), compare)
+        transaction(database) {
+            val days = when (range) { "today" -> 1; "7d" -> 7; "30d" -> 30; "90d" -> 90; else -> error("validated range required") }
+            // Include the preceding period: its People headline is returned even without comparison charts.
+            val earliest = anchor.minusDays((days * 2 - 1).toLong())
+            val cells = CounterCellsV2.selectAll().where {
+                (CounterCellsV2.projectId eq projectId) and (CounterCellsV2.day greaterEq earliest) and (CounterCellsV2.day lessEq anchor)
+            }.toList()
+            val legacy = Counters.selectAll().where { Counters.projectId eq projectId }.limit(1).any()
+            ReportReader(cells, legacy).readSelected(projectId, range, anchor, ReportSelection(filterKind, filterValue, trafficScope), compare)
+        }
+}
+
+/** Owned by one read, never shared between concurrent requests or projects. */
+private class ReportReader(private val cells: List<ResultRow>, private val legacyExists: Boolean) {
+    private val byMetric = cells.groupBy { it[CounterCellsV2.metric] }
+    private fun rows(from: LocalDate, to: LocalDate, metrics: List<String>? = null): List<ResultRow> =
+        (metrics?.flatMap { byMetric[it].orEmpty() } ?: cells).filter {
+            it[CounterCellsV2.day] >= from && it[CounterCellsV2.day] <= to
+        }
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val dimensions = mutableMapOf<String, kotlinx.serialization.json.JsonObject>()
+    private fun parsedDims(raw: String): kotlinx.serialization.json.JsonObject = dimensions.getOrPut(raw) {
+        runCatching { json.parseToJsonElement(raw).jsonObject }.getOrDefault(kotlinx.serialization.json.JsonObject(emptyMap()))
+    }
 
-    private fun readSelected(projectId: Long, range: String, anchor: LocalDate, selection: ReportSelection, compare: Boolean = false): ProjectReportResponse = transaction(database) {
+    fun readSelected(projectId: Long, range: String, anchor: LocalDate, selection: ReportSelection, compare: Boolean = false): ProjectReportResponse {
         val days = when (range) { "today" -> 1; "7d" -> 7; "30d" -> 30; "90d" -> 90; else -> error("validated range required") }
         val from = if (range == "today") anchor else anchor.minusDays((days - 1).toLong())
         val to = anchor
@@ -135,14 +156,11 @@ class ProjectReportRepository(private val database: Database) {
             "screen_views" to activityMeasure(projectId, "screen_view_v2", from, to, range, selection, people, "views"),
             "transitions" to activityMeasure(projectId, "screen_transition_v2", from, to, range, selection, people, "transitions"),
         )
-        val coverageRows = CounterCellsV2.selectAll().where {
-            (CounterCellsV2.projectId eq projectId) and (CounterCellsV2.day greaterEq from) and (CounterCellsV2.day lessEq to)
-        }.toList()
-        val legacyExists = Counters.selectAll().where { Counters.projectId eq projectId }.limit(1).any()
+        val coverageRows = rows(from, to)
         val hasV2 = coverageRows.isNotEmpty()
         val hasHourly = coverageRows.any { it[CounterCellsV2.hour] >= 0 }
         val latest = coverageRows.maxOfOrNull { it[CounterCellsV2.updatedAt] }
-        ProjectReportResponse(
+        return ProjectReportResponse(
             scope = mapOf("range" to range, "anchor" to anchor.toString(), "platform" to selection.platform, "filter_kind" to selection.kind, "filter_value" to selection.value, "traffic_scope" to selection.trafficScope, "timezone" to "UTC", "compare" to compare.toString()),
             generated_at = java.time.Instant.now().toString(),
             last_received_at = latest?.toInstant(ZoneOffset.UTC)?.toString(),
@@ -174,15 +192,11 @@ class ProjectReportRepository(private val database: Database) {
 
     /** Labels are returned only when their own aggregate contributor count reaches k. */
     private fun definitionCatalog(projectId: Long, from: LocalDate, to: LocalDate, selection: ReportSelection): Map<String, List<String>> {
-        val rows = CounterCellsV2.selectAll().where {
-            (CounterCellsV2.projectId eq projectId) and
-                (CounterCellsV2.metric inList listOf("screen_view_v2", "event_v2")) and
-                (CounterCellsV2.day greaterEq from) and (CounterCellsV2.day lessEq to)
-        }.toList().let { selectCounterProjection(it, selection) }.filter { it[CounterCellsV2.hour] == (-1).toShort() }
+        val rows = rows(from, to, listOf("screen_view_v2", "event_v2")).let { selectCounterProjection(it, selection) }.filter { it[CounterCellsV2.hour] == (-1).toShort() }
         fun labels(metric: String, dim: String) = rows.filter { it[CounterCellsV2.metric] == metric }
             .groupBy { it[CounterCellsV2.dims] }
             .mapNotNull { (_, cells) ->
-                val dims = runCatching { json.parseToJsonElement(cells.first()[CounterCellsV2.dims]).jsonObject.mapValues { it.value.jsonPrimitive.content } }.getOrDefault(emptyMap())
+                val dims = runCatching { parsedDims(cells.first()[CounterCellsV2.dims]).mapValues { it.value.jsonPrimitive.content } }.getOrDefault(emptyMap())
                 val label = dims[dim]
                 label?.takeIf { it.isNotBlank() && windowWitnesses(projectId, metric, dims, from, to, selection, cells) >= 5 }
             }.distinct().sorted()
@@ -191,11 +205,8 @@ class ProjectReportRepository(private val database: Database) {
 
     /** Mature, entry-day cohort counts; no future mark is inferred from an app install. */
     private fun retentionMeasures(projectId: Long, from: LocalDate, to: LocalDate, selection: ReportSelection): Map<String, ReportMeasure> {
-        val rows = CounterCellsV2.selectAll().where {
-            (CounterCellsV2.projectId eq projectId) and
-                (CounterCellsV2.day greaterEq from) and (CounterCellsV2.day lessEq to)
-        }.toList().let { selectCounterProjection(it, selection) }
-        fun dims(row: ResultRow) = runCatching { json.parseToJsonElement(row[CounterCellsV2.dims]).jsonObject.mapValues { it.value.jsonPrimitive.content } }.getOrDefault(emptyMap())
+        val rows = rows(from, to).let { selectCounterProjection(it, selection) }
+        fun dims(row: ResultRow) = runCatching { parsedDims(row[CounterCellsV2.dims]).mapValues { it.value.jsonPrimitive.content } }.getOrDefault(emptyMap())
         val entries = rows.filter { it[CounterCellsV2.metric] == "retention_entry_v2" }
             .map { it to dims(it) }.filter { it.second["entry_day"]?.let { day -> day >= from.toString() && day <= to.toString() } == true }
         val result = linkedMapOf<String, ReportMeasure>()
@@ -234,13 +245,9 @@ class ProjectReportRepository(private val database: Database) {
 
     /** Per-entry-day exact cohort cells used by the Retention heatmap and weighted weekly view. */
     private fun retentionCohorts(projectId: Long, from: LocalDate, to: LocalDate, selection: ReportSelection): List<ReportRetentionCohort> {
-        val rows = CounterCellsV2.selectAll().where {
-            (CounterCellsV2.projectId eq projectId) and
-                (CounterCellsV2.metric inList listOf("retention_entry_v2", "retention_return_v2")) and
-                (CounterCellsV2.day greaterEq from) and (CounterCellsV2.day lessEq to)
-        }.toList().let { selectCounterProjection(it, selection) }.filter { it[CounterCellsV2.hour] == (-1).toShort() }
+        val rows = rows(from, to, listOf("retention_entry_v2", "retention_return_v2")).let { selectCounterProjection(it, selection) }.filter { it[CounterCellsV2.hour] == (-1).toShort() }
         fun dimensions(row: ResultRow): Map<String, String> = runCatching {
-            json.parseToJsonElement(row[CounterCellsV2.dims]).jsonObject.mapValues { it.value.jsonPrimitive.content }
+            parsedDims(row[CounterCellsV2.dims]).mapValues { it.value.jsonPrimitive.content }
         }.getOrDefault(emptyMap())
         val entries = rows.filter { it[CounterCellsV2.metric] == "retention_entry_v2" }
             .map { it to dimensions(it) }.filter { (_, dims) -> dims["entry_day"]?.let { it >= from.toString() && it <= to.toString() } == true }
@@ -304,12 +311,9 @@ class ProjectReportRepository(private val database: Database) {
             ?: return 0
         val days = java.time.temporal.ChronoUnit.DAYS.between(from, to).toInt() + 1
         if (days !in 1..7 && days !in setOf(30, 90)) return legacyRows.groupBy { it[CounterCellsV2.day] to it[CounterCellsV2.hour] }.values.maxOfOrNull { rows -> rows.sumOf { it[CounterCellsV2.contributors] } } ?: 0L
-        val witnessRows = CounterCellsV2.selectAll().where {
-            (CounterCellsV2.projectId eq projectId) and (CounterCellsV2.metric eq "witness_window_v2") and
-                (CounterCellsV2.day greaterEq from) and (CounterCellsV2.day lessEq to)
-        }.toList().let { selectCounterProjection(it, selection) }.filter { row ->
+        val witnessRows = rows(from, to, listOf("witness_window_v2")).let { selectCounterProjection(it, selection) }.filter { row ->
             runCatching {
-                val witness = json.parseToJsonElement(row[CounterCellsV2.dims]).jsonObject
+                val witness = parsedDims(row[CounterCellsV2.dims])
                 witness["target_metric"]?.jsonPrimitive?.content == metric &&
                     witness["target_hash"]?.jsonPrimitive?.content == validation.value.hash &&
                     witness["days"]?.jsonPrimitive?.content?.toIntOrNull() == days &&
@@ -328,7 +332,7 @@ class ProjectReportRepository(private val database: Database) {
         val completionRows = activityCells(projectId, "visit_complete_v2", from, to, range, selection, hour)
         val completions = completionRows.sumOf { it[CounterCellsV2.n] }
         if (durations.isEmpty() || completions == 0L) return ReportMeasure(state = "insufficient_data", unit = "milliseconds", source = "v2")
-        val completionDims = runCatching { json.parseToJsonElement(completionRows.first()[CounterCellsV2.dims]).jsonObject.mapValues { it.value.jsonPrimitive.content } }.getOrDefault(emptyMap())
+        val completionDims = runCatching { parsedDims(completionRows.first()[CounterCellsV2.dims]).mapValues { it.value.jsonPrimitive.content } }.getOrDefault(emptyMap())
         if (completions < 5 || windowWitnesses(projectId, "visit_complete_v2", completionDims, from, to, selection, completionRows) < 5 ||
             windowWitnesses(projectId, "visit_duration_ms_v2", emptyMap(), from, to, selection, durations) < 5) {
             return ReportMeasure(state = "suppressed", unit = "milliseconds", source = "v2")
@@ -339,10 +343,7 @@ class ProjectReportRepository(private val database: Database) {
 
     private fun activityCells(
         projectId: Long, metric: String, from: LocalDate, to: LocalDate, range: String, selection: ReportSelection, hour: Int? = null,
-    ) = CounterCellsV2.selectAll().where {
-        (CounterCellsV2.projectId eq projectId) and (CounterCellsV2.metric eq metric) and
-            (CounterCellsV2.day greaterEq from) and (CounterCellsV2.day lessEq to)
-    }.toList().let { selectCounterProjection(it, selection) }.filter { row ->
+    ) = rows(from, to, listOf(metric)).let { selectCounterProjection(it, selection) }.filter { row ->
             if (range == "today") row[CounterCellsV2.hour] >= 0 && (hour == null || row[CounterCellsV2.hour] == hour.toShort())
             else row[CounterCellsV2.hour] == (-1).toShort()
     }
@@ -394,12 +395,9 @@ class ProjectReportRepository(private val database: Database) {
         }
 
     private fun hourlyPeopleMeasure(projectId: Long, day: LocalDate, hour: Int, selection: ReportSelection): ReportMeasure {
-        val rows = CounterCellsV2.selectAll().where {
-            (CounterCellsV2.projectId eq projectId) and (CounterCellsV2.day eq day) and
-                (CounterCellsV2.hour eq hour.toShort()) and (CounterCellsV2.metric eq "unique_hour_v2")
-        }.toList().let { selectCounterProjection(it, selection) }.filter {
+        val rows = rows(day, day, listOf("unique_hour_v2")).filter { it[CounterCellsV2.hour] == hour.toShort() }.let { selectCounterProjection(it, selection) }.filter {
             runCatching {
-                val d = json.parseToJsonElement(it[CounterCellsV2.dims]).jsonObject
+                val d = parsedDims(it[CounterCellsV2.dims])
                 selection.matchesUnique(d.mapValues { it.value.jsonPrimitive.content })
             }.getOrDefault(false)
         }
@@ -413,14 +411,9 @@ class ProjectReportRepository(private val database: Database) {
 
     private fun peopleMeasure(projectId: Long, days: Int, end: LocalDate, selection: ReportSelection): ReportMeasure {
         val start = end.minusDays((days - 1).toLong())
-        val rows = CounterCellsV2.selectAll().where {
-            (CounterCellsV2.projectId eq projectId) and
-                (CounterCellsV2.metric eq "unique_window_v2") and
-                (CounterCellsV2.day greaterEq start) and (CounterCellsV2.day lessEq end) and
-                (CounterCellsV2.hour eq (-1).toShort())
-        }.toList().let { selectCounterProjection(it, selection) }.filter {
+        val rows = rows(start, end, listOf("unique_window_v2")).filter { it[CounterCellsV2.hour] == (-1).toShort() }.let { selectCounterProjection(it, selection) }.filter {
             runCatching {
-                val d = json.parseToJsonElement(it[CounterCellsV2.dims]).jsonObject
+                val d = parsedDims(it[CounterCellsV2.dims])
                 selection.matchesUnique(d.mapValues { it.value.jsonPrimitive.content }) &&
                     d["days"]?.jsonPrimitive?.content?.toIntOrNull() == days &&
                     d["end_day"]?.jsonPrimitive?.content == end.toString()

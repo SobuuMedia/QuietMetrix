@@ -6,7 +6,7 @@ require_once __DIR__ . '/../experimentCounterAnalyze.php';
 /**
  * A/B testing experiment routes. Mirrors servers/ktor/.../routes/ExperimentRoutes.kt --
  * dashboard CRUD + results (session or an analytics:read-scoped PAT for reads, session
- * admin/developer for writes, same pattern as routes/funnels.php) and the SDK-facing config
+ * admin/developer for writes, or explicit MCP admin opt-in for create/edit; deletion stays session-only, matching routes/funnels.php) and the SDK-facing config
  * fetch (X-QM-Api-Key authenticated, like /api/v1/counters and /api/v1/funnels/register).
  *
  * Unlike Ktor (which enforces a free-plan cap only on the CLOUD profile), this backend is
@@ -20,7 +20,7 @@ function handleExperimentsList(string $projectId): void {
     requireAnalyticsAccess($projectId);
 
     $stmt = getDb()->prepare(
-        'SELECT experiment_key, name, screen, status, selected_variant, traffic_percent, variants, countries, mode, placement_key, revision, b_percent, languages, match_mode, goal_event, icon_key, created_at, started_at, ended_at
+        'SELECT experiment_key, name, screen, status, selected_variant, traffic_percent, variants, countries, mode, placement_key, revision, b_percent, languages, match_mode, goal_event, icon_key, created_by, creation_source, created_at, started_at, ended_at
            FROM experiments WHERE project_id = ? ORDER BY created_at DESC'
     );
     $stmt->execute([$projectId]);
@@ -35,9 +35,7 @@ function handleExperimentsList(string $projectId): void {
  * countries? } → creates a `draft` experiment. Admin or developer only.
  */
 function handleExperimentsCreate(string $projectId): void {
-    $session = requireSession();
-    requireProjectAccess($session, $projectId);
-    requireRole($session, ['admin', 'developer']);
+    $session = requireAnalyticsManagementAccess($projectId);
 
     $body = getJsonBody();
     $definition = [
@@ -73,8 +71,8 @@ function handleExperimentsCreate(string $projectId): void {
     $id = uuid4();
     $now = now();
     getDb()->prepare(
-        'INSERT INTO experiments (id, project_id, experiment_key, name, screen, status, traffic_percent, variants, countries, mode, placement_key, revision, b_percent, languages, match_mode, goal_event, icon_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO experiments (id, project_id, experiment_key, name, screen, status, traffic_percent, variants, countries, mode, placement_key, revision, b_percent, languages, match_mode, goal_event, icon_key, created_by, creation_source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )->execute([
         $id, $projectId, $definition['key'], $definition['name'], $definition['screen'], 'draft', $definition['traffic_percent'],
         json_encode($definition['variants'], JSON_UNESCAPED_UNICODE),
@@ -82,6 +80,7 @@ function handleExperimentsCreate(string $projectId): void {
         $definition['mode'], $definition['placement_key'], $definition['mode'] === 'legacy' ? 0 : 1, $definition['b_percent'],
         $definition['languages'] === null ? null : json_encode($definition['languages'], JSON_UNESCAPED_UNICODE), $definition['match_mode'],
         $definition['goal_event'], $definition['icon_key'],
+        (string)$session['sub'], isset($session['scopes']) ? 'api_token' : 'dashboard',
         $now, $now,
     ]);
 
@@ -94,9 +93,7 @@ function handleExperimentsCreate(string $projectId): void {
  * experimentEditableFields() (everything else). Admin or developer only.
  */
 function handleExperimentUpdate(string $projectId, string $experimentKey): void {
-    $session = requireSession();
-    requireProjectAccess($session, $projectId);
-    requireRole($session, ['admin', 'developer']);
+    $session = requireAnalyticsManagementAccess($projectId);
 
     $existing = findExperimentRow($projectId, $experimentKey);
     if ($existing === null) {
@@ -359,7 +356,7 @@ function experimentEditableFields(string $status): array {
 
 function findExperimentRow(string $projectId, string $experimentKey): ?array {
     $stmt = getDb()->prepare(
-        'SELECT experiment_key, name, screen, status, selected_variant, traffic_percent, variants, countries, mode, placement_key, revision, b_percent, languages, match_mode, goal_event, icon_key, created_at, started_at, ended_at
+        'SELECT experiment_key, name, screen, status, selected_variant, traffic_percent, variants, countries, mode, placement_key, revision, b_percent, languages, match_mode, goal_event, icon_key, created_by, creation_source, created_at, started_at, ended_at
            FROM experiments WHERE project_id = ? AND experiment_key = ? LIMIT 1'
     );
     $stmt->execute([$projectId, $experimentKey]);
@@ -390,6 +387,8 @@ function rowToExperimentResponse(array $row): array {
         'match_mode' => $row['match_mode'] ?? 'all',
         'goal_event' => $row['goal_event'] ?? null,
         'icon_key' => $row['icon_key'] ?? null,
+        'created_by' => $row['created_by'] ?? null,
+        'creation_source' => $row['creation_source'] ?? null,
         'created_at' => $row['created_at'],
         'started_at' => $row['started_at'],
         'ended_at' => $row['ended_at'],

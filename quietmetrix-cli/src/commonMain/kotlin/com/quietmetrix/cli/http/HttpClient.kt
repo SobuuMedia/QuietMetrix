@@ -10,5 +10,6 @@ data class HttpResponse(val status: Int, val body: String)
  */
 interface HttpClient {
     suspend fun get(url: String, headers: Map<String, String> = emptyMap()): HttpResponse
+    suspend fun patch(url: String, headers: Map<String, String> = emptyMap(), body: String = ""): HttpResponse
     suspend fun post(url: String, headers: Map<String, String> = emptyMap(), body: String = ""): HttpResponse
 }

@@ -778,4 +778,9 @@
     <string name="funnel_one_day">1 día</string>
     <string name="overview_filter_coverage">Solo se muestran las métricas registradas para esta selección. Las métricas no compatibles no están disponibles.</string>
     <string name="ask_selection">Contexto seleccionado: %1$s</string>
+    <string name="settings_mcp_admin_title">Permitir acciones de administrador por MCP</string>
+    <string name="settings_mcp_admin_detail">Permite que tus tokens con lectura de analíticas creen y editen experimentos y embudos en sus proyectos accesibles. Desactivado de forma predeterminada. No permite cambiar este ajuste, gestionar usuarios o tokens ni eliminar datos. Desactivarlo bloquea las escrituras posteriores.</string>
+    <string name="project_activity_unavailable">Actividad no disponible</string>
+    <string name="login_show_password">Mostrar contraseña</string>
+    <string name="login_hide_password">Ocultar contraseña</string>
 </resources>

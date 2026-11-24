@@ -133,8 +133,8 @@ class ApiClient(private val baseUrl: String) {
         }
     }
 
-    suspend fun listProjects(): ProjectsResponse {
-        val res = client.get(url("/projects")) {
+    suspend fun listProjects(includeActivity: Boolean = true): ProjectsResponse {
+        val res = client.get(url(if (includeActivity) "/projects" else "/projects?include_activity=false")) {
             token?.let { header("Authorization", "Bearer $it") }
         }
         ensureSuccess(res)
@@ -176,6 +176,24 @@ class ApiClient(private val baseUrl: String) {
     }
 
     // ---- Access tokens (agents/CLIs) ----
+
+    suspend fun mcpAdminSettings(): McpAdminSettings {
+        val response = client.get(url("/settings/mcp")) {
+            token?.let { header("Authorization", "Bearer $it") }
+        }
+        ensureSuccess(response)
+        return response.body()
+    }
+
+    suspend fun setMcpAdminEnabled(enabled: Boolean): McpAdminSettings {
+        val response = client.patch(url("/settings/mcp")) {
+            contentType(ContentType.Application.Json)
+            token?.let { header("Authorization", "Bearer $it") }
+            setBody(McpAdminSettings(enabled))
+        }
+        ensureSuccess(response)
+        return response.body()
+    }
 
     suspend fun listTokens(): AccessTokensResponse {
         val res = client.get(url("/tokens")) {

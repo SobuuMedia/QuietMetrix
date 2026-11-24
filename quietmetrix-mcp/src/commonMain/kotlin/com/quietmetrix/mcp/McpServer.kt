@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -23,7 +24,7 @@ private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 private const val PROTOCOL_VERSION = "2024-11-05"
 private const val SERVER_NAME = "quietmetrix"
-private const val SERVER_VERSION = "0.1.0"
+private const val SERVER_VERSION = "0.2.0"
 
 /**
  * A minimal MCP server over stdio (newline-delimited JSON-RPC 2.0) exposing QuietMetrix
@@ -80,6 +81,11 @@ class McpServer(private val client: QuietMetrixClient, private val env: Map<Stri
             add(analyticsToolSchema("quietmetrix_get_retention", "Cohort retention (day 1/3/7/14/30 return rate) for a project over a time range.", withRange = true))
             add(analyticsToolSchema("quietmetrix_list_funnels", "Lists the funnels defined for a project (funnel_key, name, steps) — call this first to discover a funnel_key before quietmetrix_get_funnel_results.", withRange = false))
             add(funnelResultsToolSchema())
+            add(analyticsToolSchema("quietmetrix_list_experiments", "Lists experiment definitions and statuses. Discover keys before editing; create/edit requires enabled MCP admin access.", withRange = false))
+            add(analyticsManagementToolSchema("experiments", false))
+            add(analyticsManagementToolSchema("experiments", true))
+            add(analyticsManagementToolSchema("funnels", false))
+            add(analyticsManagementToolSchema("funnels", true))
         }
     }
 
@@ -97,14 +103,41 @@ class McpServer(private val client: QuietMetrixClient, private val env: Map<Stri
             "quietmetrix_get_retention" -> callProjectRead(arguments) { url, token, projectId, range -> client.getRetention(url, token, projectId, range) }
             "quietmetrix_list_funnels" -> callProjectRead(arguments) { url, token, projectId, _ -> client.listFunnels(url, token, projectId) }
             "quietmetrix_get_funnel_results" -> callFunnelResults(arguments)
+            "quietmetrix_list_experiments" -> callProjectRead(arguments) { url, token, projectId, _ -> client.listExperiments(url, token, projectId) }
+            "quietmetrix_create_experiment" -> callAnalyticsManagement(arguments, "experiments", false)
+            "quietmetrix_update_experiment" -> callAnalyticsManagement(arguments, "experiments", true)
+            "quietmetrix_create_funnel" -> callAnalyticsManagement(arguments, "funnels", false)
+            "quietmetrix_update_funnel" -> callAnalyticsManagement(arguments, "funnels", true)
             else -> toolError("Unknown tool: $name")
+        }
+    }
+
+    private suspend fun callAnalyticsManagement(arguments: JsonObject, resource: String, update: Boolean): JsonObject {
+        val url = resolveUrl(arguments) ?: return toolError("QUIETMETRIX_URL must match this server's configured HTTPS origin.")
+        val token = resolveToken() ?: return toolError("QUIETMETRIX_TOKEN is not configured.")
+        val projectId = (arguments["project_id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            ?.takeIf { it.matches(Regex("^[A-Za-z0-9_-]+$")) }
+            ?: return toolError("A valid project_id is required; discover it with quietmetrix_list_projects.")
+        val keyField = if (resource == "experiments") "experiment_key" else "funnel_key"
+        val key = if (update) (arguments[keyField] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            ?.takeIf { it.matches(Regex(if (resource == "experiments") "^[a-z0-9_]{1,32}$" else "^[a-z0-9_-]{1,64}$")) }
+            ?: return toolError("A valid $keyField is required.") else null
+        val body = arguments[if (update) "changes" else "definition"] as? JsonObject
+            ?: return toolError("${if (update) "changes" else "definition"} must be a JSON object.")
+        if (body.isEmpty()) return toolError("The management request must not be empty.")
+        return when (val outcome = client.manageAnalytics(url, token, projectId, resource, key, body)) {
+            is Outcome.Success -> toolText(outcome.value)
+            is Outcome.AuthError -> toolError("${outcome.message}. An admin must enable MCP admin access in Settings; an analytics:read token and existing project access are required.")
+            is Outcome.ServerError -> toolError(outcome.message)
         }
     }
 
     private fun resolveUrl(arguments: JsonObject): String? {
         // A tool argument cannot choose where this server's environment credential goes.
         val configured = env["QUIETMETRIX_URL"]?.takeIf { it.isNotBlank() }?.let(::normalizeBaseUrl) ?: return null
-        val requested = arguments["url"]?.jsonPrimitive?.contentOrNull?.let(::normalizeBaseUrl)
+        val requested = arguments["url"]?.let {
+            (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.contentOrNull?.let(::normalizeBaseUrl) ?: return null
+        }
         if (requested != null && requested != configured) return null
         return configured.takeIf { it.startsWith("https://") || it.startsWith("http://localhost:") || it.startsWith("http://127.0.0.1:") }
     }
