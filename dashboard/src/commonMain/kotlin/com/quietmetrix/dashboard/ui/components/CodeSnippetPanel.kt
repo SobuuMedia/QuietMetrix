@@ -35,6 +35,13 @@ internal fun experimentSnippet(language: SnippetLanguage, experiment: Experiment
     val escaped = quote(experiment.key)
     val first = quote(experiment.variants.getOrNull(0)?.name ?: "variant_a")
     val second = quote(experiment.variants.getOrNull(1)?.name ?: "variant_b")
+    if (experiment.configSchema >= 3 || experiment.mode != "legacy" || experiment.variants.size > 2 || experiment.runNumber > 1 || experiment.revision > 1) {
+        val cases = experiment.variants.mapIndexed { index, variant -> "        \"${quote(variant.name)}\" -> Option${index + 1}()" }.joinToString("\n")
+        return when (language) {
+            SnippetLanguage.Kotlin -> "import com.quietmetrix.analytics.compose.NamedExperimentVariants\n\nNamedExperimentVariants(key = \"$escaped\", fallback = { DefaultView() }) { variantId ->\n    when (variantId) {\n$cases\n        else -> DefaultView()\n    }\n}"
+            SnippetLanguage.Swift, SnippetLanguage.JavaScript -> "This experiment requires the named-variant API in a compatible QuietMetrix Kotlin Multiplatform SDK. Use resolveNamedExperiment, render decision.variantId, and call recordNamedExperimentExposure only after the content is displayed. See the Kotlin example."
+        }
+    }
     return when (language) {
         SnippetLanguage.Kotlin -> "import com.quietmetrix.analytics.getVariant\nimport com.quietmetrix.analytics.trackExperimentInteraction\n\nwhen (getVariant(\"$escaped\")) {\n    \"$second\" -> NewVariant()\n    else -> OriginalVariant() // \"$first\", or \"none\" if not enrolled\n}\ntrackExperimentInteraction(\"$escaped\")"
         SnippetLanguage.Swift -> "switch ExperimentsKt.getVariant(experimentKey: \"$escaped\") {\ncase \"$second\":\n    NewVariant { ExperimentsKt.trackExperimentInteraction(experimentKey: \"$escaped\") }\ndefault:\n    OriginalVariant() // \"$first\", or \"none\" if not enrolled\n}"

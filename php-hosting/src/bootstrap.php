@@ -169,6 +169,19 @@ function runInstallation(PDO $db): void {
             CONSTRAINT fk_experiments_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     ");
+    $db->exec("CREATE TABLE IF NOT EXISTS experiment_keys (
+        project_id VARCHAR(36) NOT NULL, experiment_key VARCHAR(32) NOT NULL,
+        PRIMARY KEY (project_id, experiment_key),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    $db->exec('INSERT IGNORE INTO experiment_keys (project_id, experiment_key) SELECT project_id, experiment_key FROM experiments');
+    addColumnIfMissing($db, 'experiments', 'run_number', 'INT NOT NULL DEFAULT 1');
+    addColumnIfMissing($db, 'experiments', 'archived', 'BOOLEAN NOT NULL DEFAULT FALSE');
+    addColumnIfMissing($db, 'experiments', 'history', 'TEXT NULL');
+    addColumnIfMissing($db, 'experiments', 'config_schema', 'INT NOT NULL DEFAULT 2');
+    addColumnIfMissing($db, 'experiments', 'description', 'TEXT NULL');
+    addColumnIfMissing($db, 'experiments', 'goal_label', 'VARCHAR(100) NULL');
+    addColumnIfMissing($db, 'experiments', 'activity', 'TEXT NULL');
     addColumnIfMissing($db, 'experiments', 'created_by', 'VARCHAR(64) NULL');
     addColumnIfMissing($db, 'experiments', 'creation_source', 'VARCHAR(32) NULL');
     addColumnIfMissing($db, 'experiments', 'selected_variant', 'VARCHAR(32) NULL');

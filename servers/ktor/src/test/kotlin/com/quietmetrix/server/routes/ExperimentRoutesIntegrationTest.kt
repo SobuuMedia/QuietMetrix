@@ -11,6 +11,7 @@ import com.quietmetrix.server.experiments.toDto
 import com.quietmetrix.server.persistence.ExperimentRepository
 import com.quietmetrix.server.persistence.ProjectRepository
 import com.quietmetrix.server.persistence.UserRepository
+import com.quietmetrix.server.persistence.tables.ExperimentKeys
 import com.quietmetrix.server.persistence.tables.Experiments
 import com.quietmetrix.server.persistence.tables.ProjectMembers
 import com.quietmetrix.server.persistence.tables.Projects
@@ -35,7 +36,8 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
-import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,7 +57,7 @@ class ExperimentRoutesIntegrationTest {
     @Test
     fun `create then list returns the exact wire shape the dashboard expects`() = testApplication {
         val db = freshDb()
-        transaction(db) { SchemaUtils.create(Users, Projects, ProjectMembers, Experiments) }
+        transaction(db) { SchemaUtils.create(Users, Projects, ProjectMembers, Experiments, ExperimentKeys) }
         UserRepository(db).create("admin@test.com", "password")
         val projectRepo = ProjectRepository(db)
         val apiKey = projectRepo.create("Demo", null, 1L)
@@ -107,7 +109,7 @@ class ExperimentRoutesIntegrationTest {
     @Test
     fun `list returns a numeric limit on a CLOUD free-plan project`() = testApplication {
         val db = freshDb()
-        transaction(db) { SchemaUtils.create(Users, Projects, ProjectMembers, Experiments) }
+        transaction(db) { SchemaUtils.create(Users, Projects, ProjectMembers, Experiments, ExperimentKeys) }
         UserRepository(db).create("admin@test.com", "password")
         val projectRepo = ProjectRepository(db)
         val apiKey = projectRepo.create("Demo", null, 1L)
@@ -132,7 +134,7 @@ class ExperimentRoutesIntegrationTest {
     @Test
     fun `sdk config endpoint returns only active experiments with the minimal fields`() = testApplication {
         val db = freshDb()
-        transaction(db) { SchemaUtils.create(Users, Projects, ProjectMembers, Experiments) }
+        transaction(db) { SchemaUtils.create(Users, Projects, ProjectMembers, Experiments, ExperimentKeys) }
         UserRepository(db).create("admin@test.com", "password")
         val projectRepo = ProjectRepository(db)
         val apiKey = projectRepo.create("Demo", null, 1L)

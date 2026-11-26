@@ -256,6 +256,9 @@ object Experiments : Table("experiments") {
     val experimentKey = varchar("experiment_key", 32)
     val name = varchar("name", 255)
     val screen = varchar("screen", 128).nullable()
+    val description = text("description").nullable()
+    val goalLabel = varchar("goal_label", 100).nullable()
+    val activity = text("activity").nullable()
     // draft | active | paused | ended | shipped | closed.
     /** Explicit rollout choice; legacy and non-shipped records remain null. */
     val selectedVariant = varchar("selected_variant", 32).nullable()
@@ -269,6 +272,10 @@ object Experiments : Table("experiments") {
     val mode = varchar("mode", 16).default("legacy")
     val placementKey = varchar("placement_key", 64).nullable()
     val revision = integer("revision").default(0)
+    val runNumber = integer("run_number").default(1)
+    val archived = bool("archived").default(false)
+    val history = text("history").default("[]")
+    val configSchema = integer("config_schema").default(2)
     val bPercent = integer("b_percent").nullable()
     val languages = text("languages").nullable()
     val matchMode = varchar("match_mode", 8).default("all")
@@ -320,4 +327,11 @@ object AccessTokens : Table("access_tokens") {
     init {
         index(false, userId, revokedAt)
     }
+}
+
+/** Permanent key reservations prevent delayed experiment events from entering a recreated test. */
+object ExperimentKeys : Table("experiment_keys") {
+    val projectId = long("project_id").references(Projects.id, onDelete = ReferenceOption.CASCADE)
+    val experimentKey = varchar("experiment_key", 32)
+    override val primaryKey = PrimaryKey(projectId, experimentKey)
 }

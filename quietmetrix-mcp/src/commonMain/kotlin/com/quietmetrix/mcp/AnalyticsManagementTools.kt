@@ -33,6 +33,7 @@ internal fun analyticsManagementToolSchema(resource: String, update: Boolean): J
                     if (!update) field(if (resource == "experiments") "key" else "funnel_key", "string")
                     field("name", "string")
                     if (resource == "experiments") {
+                        field("description", "string", true)
                         field("screen", "string", true)
                         field("traffic_percent", "integer")
                         field("mode", "string")
@@ -46,7 +47,8 @@ internal fun analyticsManagementToolSchema(resource: String, update: Boolean): J
                             putJsonObject("items") { put("type", "string") }
                         }
                         putJsonObject("variants") {
-                            put("type", "array"); put("minItems", 2); put("maxItems", 2)
+                            put("type", "array"); put("minItems", 2); put("maxItems", 5)
+                            put("description", "Two to five uniquely named variants; integer weights total 100. Visibility mode requires two. During a run only weights can change; a new allocation period takes effect on the next app launch.")
                             putJsonObject("items") {
                                 put("type", "object"); put("additionalProperties", false)
                                 putJsonObject("properties") {
@@ -55,7 +57,23 @@ internal fun analyticsManagementToolSchema(resource: String, update: Boolean): J
                                 putJsonArray("required") { add("name"); add("weight") }
                             }
                         }
-                        if (update) { field("status", "string"); field("selected_variant", "string", true) }
+                        if (update) {
+                            putJsonObject("status") {
+                                put("type", "string")
+                                putJsonArray("enum") { listOf("active", "paused", "ended", "shipped", "closed").forEach { add(it) } }
+                                put("description", "active starts/resumes, ended finishes without rollout, shipped rolls out selected_variant, closed closes without rollout. Discover current status first.")
+                            }
+                            field("selected_variant", "string", true)
+                            putJsonObject("action") {
+                                put("type", "string")
+                                putJsonArray("enum") { listOf("rerun", "archive", "restore").forEach { add(it) } }
+                                put("description", "Finished experiments only. Rerun prepares a new draft with separate history; archive/restore organize it without changing a rollout. Send lifecycle actions separately from configuration/status edits.")
+                            }
+                            putJsonObject("expected_revision") {
+                                put("type", "integer"); put("minimum", 0)
+                                put("description", "Current revision from list_experiments. Include to reject stale writes; refresh after a 409 instead of blindly retrying.")
+                            }
+                        }
                     } else {
                         field("description", "string", true)
                         field("window_seconds", "integer")

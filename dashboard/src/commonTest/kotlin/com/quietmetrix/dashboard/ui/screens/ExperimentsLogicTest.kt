@@ -33,8 +33,8 @@ class ExperimentsLogicTest {
     fun rolloutStatusesHaveTheirOwnBadges() {
         assertEquals("Shipped", cardStatusFor("shipped").name)
         assertEquals("Closed", cardStatusFor("closed").name)
-        assertTrue(availableActions("shipped", true).isEmpty())
-        assertTrue(availableActions("closed", true).isEmpty())
+        assertEquals(listOf(ExperimentAction.Delete), availableActions("shipped", true))
+        assertEquals(listOf(ExperimentAction.Delete), availableActions("closed", true))
     }
 
     /** Read-only and terminal states expose no writes; suppressed results permit only an explicit baseline rollout. */
@@ -44,14 +44,25 @@ class ExperimentsLogicTest {
             com.quietmetrix.dashboard.api.VariantDto("a", 50), com.quietmetrix.dashboard.api.VariantDto("b", 50),
         ))
         val comparison = ExperimentComparisonDto("a", "b", 3.0, .001, true, "b")
-        assertEquals(ExperimentAction.Ship, detailActions(exp, comparison, true).first())
-        assertEquals(ExperimentAction.KeepBaseline, detailActions(exp, null, true).first())
+        assertEquals(ExperimentAction.Pause, detailActions(exp, comparison, true).first())
+        assertEquals(listOf(ExperimentAction.Pause, ExperimentAction.End), detailActions(exp, null, true))
         assertEquals("a", selectedVariantFor(ExperimentAction.KeepBaseline, exp, null))
         assertNull(selectedVariantFor(ExperimentAction.Ship, exp, null))
         assertTrue(detailActions(exp, comparison, false).isEmpty())
-        for (status in listOf("shipped", "closed")) assertTrue(detailActions(exp.copy(status = status), comparison, true).isEmpty())
-        assertTrue(ExperimentAction.Close in detailActions(exp.copy(status = "ended"), null, true))
+        for (status in listOf("shipped", "closed")) assertEquals(listOf(ExperimentAction.Delete), detailActions(exp.copy(status = status), comparison, true))
+        assertEquals(listOf(ExperimentAction.Delete), detailActions(exp.copy(status = "ended"), null, true))
         assertNull(experimentWinner(exp, comparison.copy(winner = "undeclared")))
+    }
+
+    @Test
+    fun multiVariantAllocationsRequireDistinctNamesAndExactTotal() {
+        val five = ('a'..'e').map { com.quietmetrix.dashboard.api.VariantDto(it.toString(), 20) }
+        assertTrue(validVariantAllocation(five))
+        assertTrue(validVariantAllocation(five.mapIndexed { index, v -> v.copy(weight = if (index == 0) 60 else 10) }))
+        assertFalse(validVariantAllocation(five + com.quietmetrix.dashboard.api.VariantDto("f", 0)))
+        assertFalse(validVariantAllocation(five.dropLast(1)))
+        assertFalse(validVariantAllocation(five.map { it.copy(name = "a") }))
+        assertFalse(validVariantAllocation(five.mapIndexed { index, v -> if (index == 0) v.copy(weight = -1) else v }))
     }
 
     /** Expert preference is shared by the view model, independent of a particular screen composition. */
@@ -190,7 +201,7 @@ class ExperimentsLogicTest {
 
     @Test
     fun availableActionsForEndedIsEmpty() {
-        assertTrue(availableActions("ended", canWrite = true).isEmpty())
+        assertEquals(listOf(ExperimentAction.Delete), availableActions("ended", canWrite = true))
     }
 
     @Test

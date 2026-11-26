@@ -55,7 +55,7 @@ object CounterRegistryV2 {
                 val minimumRevision = if (dims["namespace"] == "legacy") 0 else 1
                 if (!day("entry_day") || dims["revision"]?.toIntOrNull()?.let { it >= minimumRevision } != true || dims["step"]?.toIntOrNull()?.let { it in 1..10 } != true) return Result.Rejected("funnel_step_invalid")
             }
-            "experiment_exposure_v2", "experiment_goal_v2" -> if (dims["revision"]?.toIntOrNull()?.let { it > 0 } != true || dims["variant"] !in setOf("a", "b")) return Result.Rejected("experiment_cell_invalid")
+            "experiment_exposure_v2", "experiment_goal_v2" -> if (dims["revision"]?.toIntOrNull()?.let { it > 0 } != true || dims["variant"]?.matches(Regex("^[a-z0-9_]{1,32}$")) != true || dims["variant"] == "none") return Result.Rejected("experiment_cell_invalid")
         }
         val canonical = dims.toSortedMap().entries.joinToString(record.toString()) { "${it.key}$unit${it.value}" }
         val hash = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -70,7 +70,8 @@ object CounterRegistryV2 {
      */
     fun cardinalityHash(metric: String, dims: Map<String, String>): String {
         val timeKeys = setOf("entry_day", "end_day") +
-            if (metric == "witness_window_v2") setOf("target_hash") else emptySet()
+            (if (metric == "witness_window_v2") setOf("target_hash") else emptySet()) +
+            (if (metric in setOf("experiment_exposure_v2", "experiment_goal_v2")) setOf("revision") else emptySet())
         val bounded = dims.filterKeys { it !in timeKeys }.toSortedMap()
         val canonical = bounded.entries.joinToString(record.toString()) { "${it.key}$unit${it.value}" }
         return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))

@@ -92,7 +92,6 @@ import com.quietmetrix.dashboard.resources.ic_signout
 import com.quietmetrix.dashboard.resources.ic_twemoji_1f4e6
 import com.quietmetrix.dashboard.resources.ic_twemoji_1f913
 import com.quietmetrix.dashboard.resources.ic_twemoji_2728
-import com.quietmetrix.dashboard.resources.nav_badge_new
 import com.quietmetrix.dashboard.resources.picker_no_projects
 import com.quietmetrix.dashboard.resources.picker_select_project
 import com.quietmetrix.dashboard.theme.LocalExtendedColors
@@ -234,7 +233,7 @@ internal fun HeaderProgressBar(visible: Boolean, modifier: Modifier = Modifier) 
  * against a subtle track, at a fraction (~0.34) matching that captured frame. The fill is the
  * solid [com.quietmetrix.dashboard.theme.ExtendedColors.lime] token rather than the exact
  * (JPEG-compressed, anti-aliased) pixel color sampled from the source — the same token-over-pixel
- * judgment call this file's other screenshot tests document for e.g. the Experiments "NEW" badge.
+ * judgment call this file's other screenshot tests document.
  */
 @Composable
 internal fun HeaderProgressBarTrack(fraction: Float, modifier: Modifier = Modifier) {
@@ -693,8 +692,8 @@ private fun ToggleChip(icon: DrawableResource, label: String, on: Boolean, onCli
 /**
  * The header's third row — primary nav pills
  * (design_handoff_dashboard_redesign/README.md > Header: "primary nav pills
- * — Overview, Flow, Retention, Funnels, Experiments (has a lime 'NEW'
- * badge), Projects, Team, Settings. Active pill is filled solid (`--ink` bg
+ * — Overview, Flow, Retention, Funnels, Experiments,
+ * Projects, Team, Settings. Active pill is filled solid (`--ink` bg
  * / `--bg` text)"). The active destination renders as a filled
  * [PillVariant.NavActive] [Pill] (`goldens/pill/variants.png`'s existing
  * reference); every inactive destination renders as plain emoji+label text
@@ -758,29 +757,7 @@ private fun NavPillItem(destination: NavDestination, selected: Boolean, onClick:
                 modifier = Modifier.size(16.dp),
             )
             Text(stringResource(destination.labelRes), style = MaterialTheme.typography.labelLarge)
-            if (destination == NavDestination.Experiments) NewBadge()
         }
-    }
-}
-
-/**
- * Small lime "NEW" corner badge for the Experiments nav pill
- * (design_handoff_dashboard_redesign/README.md > Header: "Experiments (has a
- * lime 'NEW' badge)"). Covered/cut by the Ask-drawer overlay in
- * `_source/01-overview-normal.png`, so this is token-derived (fixed
- * `extended.lime`/`onLime` per `theme/Color.kt`) rather than a JPEG crop —
- * see `goldens/README.md`'s log entry for [NavPillRow]'s golden.
- */
-@Composable
-private fun NewBadge(modifier: Modifier = Modifier) {
-    val extended = LocalExtendedColors.current
-    Surface(color = extended.lime, shape = QmShapeTokens.chip, modifier = modifier) {
-        Text(
-            stringResource(Res.string.nav_badge_new),
-            style = MaterialTheme.typography.labelSmall,
-            color = extended.onLime,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-        )
     }
 }
 

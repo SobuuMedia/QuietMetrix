@@ -3,8 +3,24 @@ package com.quietmetrix.server.counters
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 
 class CounterRegistryV2Test {
+    @Test fun `named experiment revisions remain separate without consuming period cardinality`() {
+        for (metric in listOf("experiment_exposure_v2", "experiment_goal_v2")) {
+            val previous = mapOf("exp" to "checkout", "revision" to "1", "variant" to "option_e")
+            val current = previous + ("revision" to "12")
+            val old = assertIs<CounterRegistryV2.Result.Accepted>(CounterRegistryV2.validate(metric, previous))
+            val new = assertIs<CounterRegistryV2.Result.Accepted>(CounterRegistryV2.validate(metric, current))
+            assertNotEquals(old.value.hash, new.value.hash)
+            assertEquals(CounterRegistryV2.cardinalityHash(metric, previous), CounterRegistryV2.cardinalityHash(metric, current))
+            for (variant in listOf("none", "Option E", "OPTION_E")) {
+                assertIs<CounterRegistryV2.Result.Rejected>(CounterRegistryV2.validate(metric, previous + ("variant" to variant)))
+            }
+            assertIs<CounterRegistryV2.Result.Rejected>(CounterRegistryV2.validate(metric, previous + ("revision" to "0")))
+        }
+    }
+
     @Test fun `legacy SDK revision zero is compatible without allowing zero managed revisions`() {
         val dims = mapOf("namespace" to "legacy", "f" to "website_store_click", "revision" to "0", "step" to "1", "entry_day" to "2026-11-14")
         assertIs<CounterRegistryV2.Result.Accepted>(CounterRegistryV2.validate("funnel_step_v2", dims))

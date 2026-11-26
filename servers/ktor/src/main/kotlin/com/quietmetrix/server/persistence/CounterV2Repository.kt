@@ -72,7 +72,7 @@ class CounterV2Repository(private val database: Database, private val maxDistinc
         }.toList().let { selectCounterProjection(it, "all") }.filter { row ->
             row[CounterCellsV2.hour] == (-1).toShort() && runCatching {
                 val dims = json.decodeFromString<Map<String, String>>(row[CounterCellsV2.dims])
-                dims["exp"] == experimentKey && dims["revision"] == revision.toString() && dims["variant"] in setOf("a", "b")
+                dims["exp"] == experimentKey && dims["revision"] == revision.toString() && dims["variant"]?.matches(Regex("^[a-z0-9_]{1,32}$")) == true
             }.getOrDefault(false)
         }
         selected.groupBy { json.decodeFromString<Map<String, String>>(it[CounterCellsV2.dims])["variant"] }

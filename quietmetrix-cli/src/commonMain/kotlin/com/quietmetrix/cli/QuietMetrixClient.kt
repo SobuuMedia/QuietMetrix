@@ -109,6 +109,19 @@ class QuietMetrixClient(private val http: HttpClient) {
     suspend fun listExperiments(url: String, token: String, projectId: String): Outcome<String> =
         authenticatedGet("$url/api/v1/projects/$projectId/experiments", token)
 
+    /** A revision selects one historical run/allocation period; omitted means current. */
+    suspend fun getExperimentResults(
+        url: String, token: String, projectId: String, experimentKey: String,
+        range: String = RangeToken.DEFAULT, revision: Int? = null,
+    ): Outcome<String> {
+        require(projectId.matches(Regex("^[A-Za-z0-9_-]+$")))
+        require(experimentKey.matches(Regex("^[a-z0-9_]{1,32}$")))
+        require(RangeToken.isValid(range))
+        require(revision == null || revision >= 0)
+        val endpoint = RangeToken.appendTo("$url/api/v1/projects/$projectId/experiments/$experimentKey/results", RangeToken.resolve(range))
+        return authenticatedGet(endpoint + (revision?.let { "&revision=$it" } ?: ""), token)
+    }
+
     /** Server authorization, validation, revisioning and lifecycle rules remain authoritative. */
     suspend fun manageAnalytics(
         url: String, token: String, projectId: String, resource: String,

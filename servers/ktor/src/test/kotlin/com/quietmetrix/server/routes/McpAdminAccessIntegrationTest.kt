@@ -20,6 +20,7 @@ import com.quietmetrix.server.persistence.tables.AuthSessions
 import com.quietmetrix.server.persistence.tables.CounterCellsV2
 import com.quietmetrix.server.persistence.tables.Counters
 import com.quietmetrix.server.persistence.tables.CountersQuarantine
+import com.quietmetrix.server.persistence.tables.ExperimentKeys
 import com.quietmetrix.server.persistence.tables.Experiments
 import com.quietmetrix.server.persistence.tables.FunnelDefinitionRevisions
 import com.quietmetrix.server.persistence.tables.FunnelManifests
@@ -66,7 +67,7 @@ class McpAdminAccessIntegrationTest {
     private fun fixture(): Fixture {
         val db = Database.connect("jdbc:h2:mem:mcp_${UUID.randomUUID()};DB_CLOSE_DELAY=-1", "org.h2.Driver", "sa", "")
         transaction(db) { SchemaUtils.create(Users, AuthSessions, AccessTokens, Projects, ProjectMembers,
-            Funnels, FunnelDefinitionRevisions, FunnelManifests, Experiments, Counters, CounterCellsV2, CountersQuarantine) }
+            Funnels, FunnelDefinitionRevisions, FunnelManifests, Experiments, ExperimentKeys, Counters, CounterCellsV2, CountersQuarantine) }
         val users = UserRepository(db)
         val owner = users.create("owner@test.com", "password")
         val projects = ProjectRepository(db)

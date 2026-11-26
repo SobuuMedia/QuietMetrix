@@ -5,6 +5,7 @@ import com.quietmetrix.server.domain.ErrorResponse
 import com.quietmetrix.server.experiments.CreateExperimentRequest
 import com.quietmetrix.server.experiments.ExperimentConfigResponse
 import com.quietmetrix.server.experiments.ExperimentConfigV2Response
+import com.quietmetrix.server.experiments.ExperimentConfigV3Response
 import com.quietmetrix.server.experiments.ExperimentCounterAnalyzer
 import com.quietmetrix.server.experiments.ExperimentOutcome
 import com.quietmetrix.server.experiments.ExperimentRangeDto
@@ -14,6 +15,7 @@ import com.quietmetrix.server.experiments.ExperimentsResponse
 import com.quietmetrix.server.experiments.UpdateExperimentRequest
 import com.quietmetrix.server.experiments.toConfigDto
 import com.quietmetrix.server.experiments.toConfigV2Dto
+import com.quietmetrix.server.experiments.toConfigV3Dto
 import com.quietmetrix.server.experiments.toDto
 import com.quietmetrix.server.persistence.AccessTokenRepository
 import com.quietmetrix.server.persistence.CounterRepository
@@ -157,11 +159,22 @@ fun Routing.configureExperimentRoutes() {
                 call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing key"))
                 return@get
             }
-            val experiment = experimentRepo.findByKey(projectId, key) ?: run {
+            var experiment = experimentRepo.findByKey(projectId, key) ?: run {
                 call.respond(HttpStatusCode.NotFound, ErrorResponse("not_found", "Experiment not found"))
                 return@get
             }
 
+            val requestedRevision = call.request.queryParameters["revision"]?.toIntOrNull()
+            if (requestedRevision != null && requestedRevision != experiment.revision) {
+                val period = experiment.history.find { it.revision == requestedRevision } ?: run {
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("not_found", "Experiment period not found")); return@get
+                }
+                experiment = experiment.copy(revision = period.revision, runNumber = period.runNumber,
+                    status = period.status, variants = period.variants, startedAt = period.startedAt, endedAt = period.endedAt,
+                    configSchema = period.configSchema, selectedVariant = period.selectedVariant, trafficPercent = period.trafficPercent,
+                    countries = period.countries, languages = period.languages, mode = period.mode, placementKey = period.placementKey,
+                    matchMode = period.matchMode, goalLabel = period.goalLabel, goalEvent = period.goalEvent)
+            }
             val rangeSeconds = parseRangeSeconds(call.parameters["range"])
             val window = call.requestAnalyticsWindow(rangeSeconds) ?: return@get
             val fromJava = window.fromInstant
@@ -169,7 +182,7 @@ fun Routing.configureExperimentRoutes() {
             val fromDay = window.fromDay
             val toDay = window.toDay
 
-            val v2 = experiment.mode in setOf("visibility", "variants")
+            val v2 = experiment.configSchema >= 3 || experiment.mode in setOf("visibility", "variants")
             val resultFrom = if (v2) experiment.startedAt?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: fromDay else fromDay
             val resultTo = if (v2) LocalDate.now(ZoneOffset.UTC) else toDay
             val analysis = if (v2) {
@@ -193,6 +206,7 @@ fun Routing.configureExperimentRoutes() {
                     basis = if (v2) "since_revision_started" else "selected_range",
                     variants = analysis.variants.map { it.toDto() },
                     comparison = analysis.comparison?.toDto(),
+                    comparisons = analysis.comparisons.map { it.toDto() },
                 ),
             )
         }
@@ -243,7 +257,7 @@ fun Routing.configureExperimentRoutes() {
                 call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_json", "Request body is not valid JSON"))
                 return@patch
             }
-            when (val outcome = service.update(projectId, key, request)) {
+            when (val outcome = service.update(projectId, key, request, principal.userId.toString())) {
                 is ExperimentOutcome.Ok -> call.respond(outcome.value.toDto())
                 is ExperimentOutcome.Error -> call.respond(outcome.toStatus(), ErrorResponse(outcome.code, outcome.message))
             }
@@ -293,7 +307,7 @@ fun Routing.configureExperimentRoutes() {
 
         call.response.header("Cache-Control", "public, max-age=300")
         val active = service.activeConfig(projectId)
-        call.respond(ExperimentConfigResponse(active.filter { it.mode == "legacy" }.map { it.toConfigDto() }))
+        call.respond(ExperimentConfigResponse(active.filter { it.mode == "legacy" && it.configSchema < 3 && it.variants.size == 2 }.map { it.toConfigDto() }))
     }
 
     // Versioned config for app-element experiments. Kept separate from v1 so an older SDK
@@ -316,7 +330,19 @@ fun Routing.configureExperimentRoutes() {
             return@get
         }
         call.response.header("Cache-Control", "public, max-age=300")
-        val active = service.activeConfig(projectId).filter { it.mode in setOf("visibility", "variants") }
+        val active = service.activeConfig(projectId).filter { it.mode in setOf("visibility", "variants") && it.configSchema < 3 && it.variants.size == 2 }
         call.respond(ExperimentConfigV2Response(experiments = active.map { it.toConfigV2Dto() }))
     }
+    get("/api/v3/experiments/config") {
+        val projectId = call.request.header("X-QM-Api-Key")?.let(projectRepo::validateApiKey)
+        if (projectId == null) { call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Invalid or missing API key")); return@get }
+        val clientIp = call.clientIp(config.trustedProxies)
+        if (config.ipRateLimit.enabled && !ipRateLimiter.tryConsume("experiments:config:ip:$clientIp")) {
+            call.response.header("Retry-After", "60")
+            call.respond(HttpStatusCode.TooManyRequests, ErrorResponse("rate_limit_exceeded", "IP rate limit exceeded. Retry after 60 seconds.")); return@get
+        }
+        call.response.header("Cache-Control", "public, max-age=300")
+        call.respond(ExperimentConfigV3Response(experiments = service.activeConfig(projectId).map { it.toConfigV3Dto() }))
+    }
+
 }

@@ -1,15 +1,30 @@
 package com.quietmetrix.dashboard.ui.screens
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import com.quietmetrix.dashboard.api.*
+import com.quietmetrix.dashboard.api.ApiUser
+import com.quietmetrix.dashboard.api.ExperimentComparisonDto
+import com.quietmetrix.dashboard.api.ExperimentDto
+import com.quietmetrix.dashboard.api.ExperimentRangeDto
+import com.quietmetrix.dashboard.api.ExperimentResultsResponse
+import com.quietmetrix.dashboard.api.ExperimentVariantResultDto
+import com.quietmetrix.dashboard.api.TimeRange
+import com.quietmetrix.dashboard.api.VariantDto
 import com.quietmetrix.dashboard.nav.WindowSizeClass
 import com.quietmetrix.dashboard.theme.QuietMetrixTheme
 import com.quietmetrix.dashboard.theme.ThemeMode
@@ -45,7 +60,7 @@ class ExperimentDetailInteractionTest {
             }
         }
         onNodeWithText("Ship winner").assertDoesNotExist()
-        onNodeWithText("Keep baseline").assertExists()
+        onNodeWithText("Finish experiment").assertExists()
     }
 
     /** Raw statistics appear only when Expert is enabled; metrics and medal remain available normally. */
@@ -103,7 +118,7 @@ class ExperimentDetailInteractionTest {
         onNodeWithText("Cancel").performClick()
         assertEquals(1, dismisses)
         assertEquals(0, confirms)
-        onNodeWithText("Keep baseline", substring = false).performClick()
+        onNodeWithText("Roll out baseline variant", substring = false).performClick()
         assertEquals(1, confirms)
         onNodeWithText("subsequent app session", substring = true).assertExists()
     }

@@ -12,6 +12,23 @@ class ApiModelsTest {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     @Test
+    fun lifecycleAndPeriodHistoryUseSharedWireContract() {
+        val request = experimentUpdateBody(UpdateExperimentRequest(action = "rerun", expectedRevision = 3))
+        assertEquals(json.parseToJsonElement("""{"action":"rerun","expected_revision":3}"""), request)
+        val experiment = json.decodeFromString<ExperimentDto>("""{"key":"test","name":"Test","run_number":2,"archived":true,"history":[{"revision":1,"run_number":1,"status":"ended","variants":[{"name":"a","weight":50},{"name":"b","weight":50}]}]}""")
+        assertEquals(2, experiment.runNumber)
+        assertTrue(experiment.archived)
+        assertEquals(1, experiment.history.single().revision)
+    }
+
+    @Test
+    fun experimentUpdatesOnlySendSpecifiedFields() {
+        assertEquals(json.parseToJsonElement("""{"status":"active"}"""), experimentUpdateBody(UpdateExperimentRequest(status = "active")))
+        assertEquals(json.parseToJsonElement("""{"status":"shipped","selected_variant":"b"}"""), experimentUpdateBody(UpdateExperimentRequest(status = "shipped", selectedVariant = "b")))
+        assertEquals(json.parseToJsonElement("""{"screen":"","description":""}"""), experimentUpdateBody(UpdateExperimentRequest(screen = "", description = "")))
+    }
+
+    @Test
     fun projectDecodesApiKeyLast4() {
         val p = json.decodeFromString<ApiProject>(
             """{"id":"p1","name":"App","plan_id":null,"api_key_last4":"abcd","created_at":"2026-01-01"}"""

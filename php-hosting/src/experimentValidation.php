@@ -38,18 +38,30 @@ function experimentValidate(array $definition): array {
         $errors[] = 'screen must be at most ' . EXPERIMENT_MAX_SCREEN_LENGTH . ' characters';
     }
 
+    $goalLabel = $definition['goal_label'] ?? null;
+    if ($goalLabel !== null && (!is_string($goalLabel) || experimentMetadataLength($goalLabel) > 100)) {
+        $errors[] = 'goal_label must be a string of at most 100 characters';
+    }
+
     $trafficPercent = (int)($definition['traffic_percent'] ?? 0);
     if ($trafficPercent < 1 || $trafficPercent > 100) {
         $errors[] = 'traffic_percent must be between 1 and 100';
     }
 
     $variants = is_array($definition['variants'] ?? null) ? $definition['variants'] : [];
-    if (count($variants) !== 2) {
-        $errors[] = 'exactly 2 variants are required';
+    if ($mode === 'visibility' && count($variants) !== 2) $errors[] = 'visibility experiments require exactly 2 variants';
+    if (count($variants) < 2 || count($variants) > 5) {
+        $errors[] = 'between 2 and 5 variants are required';
     } else {
         $names = [];
         $weightSum = 0;
         foreach ($variants as $v) {
+            if (!is_array($v) || !is_int($v['weight'] ?? null)) { $errors[] = 'variant weights must be integers'; continue; }
+            foreach (['label' => 100, 'description' => 500] as $field => $maxLength) {
+                if (isset($v[$field]) && (!is_string($v[$field]) || experimentMetadataLength($v[$field]) > $maxLength)) {
+                    $errors[] = "variant $field must be a string of at most $maxLength characters";
+                }
+            }
             $vName = (string)($v['name'] ?? '');
             $vWeight = (int)($v['weight'] ?? 0);
             $names[] = $vName;
@@ -66,7 +78,7 @@ function experimentValidate(array $definition): array {
                 $errors[] = "variant '$vName' weight must be between $minWeight and $maxWeight";
             }
         }
-        if (count($names) === 2 && $names[0] === $names[1]) {
+        if (count(array_unique($names)) !== count($names)) {
             $errors[] = 'variant names must be distinct';
         }
         if ($weightSum !== 100) {
@@ -76,7 +88,7 @@ function experimentValidate(array $definition): array {
 
     if ($mode !== 'legacy') {
         $bPercent = $definition['b_percent'] ?? null;
-        if (!is_int($bPercent) || $bPercent < 0 || $bPercent > 100) $errors[] = 'b_percent must be between 0 and 100';
+        if (count($variants) === 2 && (!is_int($bPercent) || $bPercent < 0 || $bPercent > 100)) $errors[] = 'b_percent must be between 0 and 100';
         if (trim((string)($definition['placement_key'] ?? '')) === '') $errors[] = 'placement_key is required for v2 experiments';
         if (count($variants) === 2 && is_int($bPercent) &&
             ((int)($variants[0]['weight'] ?? -1) !== 100 - $bPercent || (int)($variants[1]['weight'] ?? -1) !== $bPercent)) {
@@ -125,4 +137,40 @@ function experimentNormalizeCountries(?array $raw): ?array {
     if (empty($normalized)) return null;
     sort($normalized);
     return $normalized;
+}
+
+/** Keep omitted/null metadata from older clients. An explicit blank string clears it. */
+function experimentMergeVariantMetadata(array $variants, array $existing = []): array {
+    $byName = [];
+    foreach ($existing as $variant) $byName[$variant['name']] = $variant;
+    foreach ($variants as &$variant) {
+        if (!is_array($variant)) continue; // Validation reports malformed entries.
+        $previous = $byName[$variant['name'] ?? ''] ?? [];
+        foreach (['label', 'description'] as $field) {
+            if (!isset($variant[$field]) && array_key_exists($field, $previous)) $variant[$field] = $previous[$field];
+            if (array_key_exists($field, $variant) && (is_string($variant[$field]) || $variant[$field] === null)) {
+                $variant[$field] = experimentNormalizeMetadata($variant[$field]);
+            }
+        }
+    }
+    unset($variant);
+    return $variants;
+}
+
+/** Assignment identity deliberately excludes presentation metadata. */
+function experimentVariantAllocation(array $variants): array {
+    return array_map(static fn($variant) => ['name' => $variant['name'], 'weight' => $variant['weight']], $variants);
+}
+
+/** Match Kotlin String.length (UTF-16 code units), including supplementary characters. */
+function experimentMetadataLength(string $value): int {
+    $characters = preg_match_all('/./us', $value);
+    $supplementary = preg_match_all('/[\x{10000}-\x{10FFFF}]/u', $value);
+    return $characters === false || $supplementary === false ? strlen($value) : $characters + $supplementary;
+}
+
+function experimentNormalizeMetadata(?string $value): ?string {
+    if ($value === null) return null;
+    $value = trim($value);
+    return $value === '' ? null : $value;
 }

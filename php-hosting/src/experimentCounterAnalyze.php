@@ -68,14 +68,23 @@ function experimentCounterAnalyzeV2(array $experiment, array $exposures, array $
     $variants = $experiment['variants'] ?? [];
     $results = [];
     foreach ($variants as $index => $variant) {
-        $id = $index === 0 ? 'a' : 'b';
+        $id = (int)($experiment['config_schema'] ?? 2) >= 3 ? $variant['name'] : ($index === 0 ? 'a' : 'b');
         $n = $exposureTotals[$id] ?? null;
         $success = $goalTotals[$id] ?? null;
         $failures = ($n !== null && $success !== null) ? max(0, $n - $success) : null;
         $rate = ($n !== null && $success !== null && $success >= 5 && $failures >= 5) ? $success / $n : null;
         $results[] = ['name' => $variant['name'] ?? $id, 'impressions' => $n, 'interactions' => $success, 'rate' => $rate];
     }
-    return ['variants' => $results, 'comparison' => experimentBuildV2Comparison($results)];
+    $comparisons = [];
+    foreach (array_slice($results, 1) as $challenger) {
+        $comparison = experimentBuildV2Comparison([$results[0], $challenger]);
+        if ($comparison === null) continue;
+        $comparison['p_value'] = min(1.0, $comparison['p_value'] * (count($results) - 1));
+        $comparison['significant'] = $comparison['p_value'] < 0.05;
+        $comparison['winner'] = $comparison['significant'] ? ($challenger['rate'] > $results[0]['rate'] ? $challenger['name'] : $results[0]['name']) : null;
+        $comparisons[] = $comparison;
+    }
+    return ['variants' => $results, 'comparison' => experimentBuildV2Comparison($results), 'comparisons' => $comparisons];
 }
 
 function experimentBuildV2Comparison(array $results): ?array {

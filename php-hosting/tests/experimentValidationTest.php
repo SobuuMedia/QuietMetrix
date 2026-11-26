@@ -47,9 +47,9 @@ check('traffic_percent 1 is accepted', [], experimentValidate(validDef(['traffic
 check('traffic_percent 100 is accepted', [], experimentValidate(validDef(['traffic_percent' => 100])));
 
 check('only 1 variant is rejected', true, !empty(experimentValidate(validDef(['variants' => [['name' => 'a', 'weight' => 100]]]))));
-check('3 variants are rejected', true, !empty(experimentValidate(validDef([
+check('3 variants are accepted', [], experimentValidate(validDef([
     'variants' => [['name' => 'a', 'weight' => 34], ['name' => 'b', 'weight' => 33], ['name' => 'c', 'weight' => 33]],
-]))));
+])));
 
 check('variant named none is rejected', true, !empty(experimentValidate(validDef([
     'variants' => [['name' => 'none', 'weight' => 50], ['name' => 'b', 'weight' => 50]],

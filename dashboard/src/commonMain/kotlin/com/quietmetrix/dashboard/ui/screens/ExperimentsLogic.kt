@@ -89,6 +89,7 @@ internal fun availableActions(status: String, canWrite: Boolean): List<Experimen
         "draft" -> listOf(ExperimentAction.Start, ExperimentAction.Delete)
         "active" -> listOf(ExperimentAction.Pause, ExperimentAction.End)
         "paused" -> listOf(ExperimentAction.Resume, ExperimentAction.End)
+        "ended", "shipped", "closed" -> listOf(ExperimentAction.Delete)
         else -> emptyList()
     }
 }
@@ -203,11 +204,8 @@ internal fun experimentWinner(experiment: ExperimentDto, comparison: ExperimentC
 internal fun detailActions(experiment: ExperimentDto, comparison: ExperimentComparisonDto?, canWrite: Boolean): List<ExperimentAction> {
     if (!canWrite) return emptyList()
     if (experiment.status !in setOf("active", "paused", "ended")) return availableActions(experiment.status, canWrite)
-    val choice = if (experimentWinner(experiment, comparison) != null) ExperimentAction.Ship else ExperimentAction.KeepBaseline
     return buildList {
-        if (experiment.variants.size == 2) add(choice)
         addAll(availableActions(experiment.status, canWrite))
-        add(ExperimentAction.Close)
     }
 }
 

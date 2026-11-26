@@ -45,7 +45,7 @@ function now(): string {
 }
 $GLOBALS['rolloutDb'] = new PDO('sqlite::memory:');
 getDb()->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-getDb()->exec("CREATE TABLE experiments (project_id TEXT, experiment_key TEXT, name TEXT, screen TEXT, status TEXT, selected_variant TEXT, traffic_percent INTEGER, variants TEXT, countries TEXT, mode TEXT DEFAULT 'legacy', placement_key TEXT, revision INTEGER DEFAULT 0, b_percent INTEGER, languages TEXT, match_mode TEXT DEFAULT 'all', goal_event TEXT, icon_key TEXT, created_by TEXT, creation_source TEXT, created_at TEXT, updated_at TEXT, started_at TEXT, ended_at TEXT)");
+getDb()->exec("CREATE TABLE experiments (run_number INTEGER DEFAULT 1, archived INTEGER DEFAULT 0, history TEXT, activity TEXT, goal_label TEXT, config_schema INTEGER DEFAULT 2, project_id TEXT, experiment_key TEXT, name TEXT, screen TEXT, description TEXT, status TEXT, selected_variant TEXT, traffic_percent INTEGER, variants TEXT, countries TEXT, mode TEXT DEFAULT 'legacy', placement_key TEXT, revision INTEGER DEFAULT 0, b_percent INTEGER, languages TEXT, match_mode TEXT DEFAULT 'all', goal_event TEXT, icon_key TEXT, created_by TEXT, creation_source TEXT, created_at TEXT, updated_at TEXT, started_at TEXT, ended_at TEXT)");
 getDb()->prepare('INSERT INTO experiments (project_id, experiment_key, name, screen, status, selected_variant, traffic_percent, variants, countries, created_at, updated_at, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([
     'p', 'cta', 'CTA', null, 'active', null, 30, $row['variants'], $row['countries'], 'created', 'updated', 'started', null,
 ]);
@@ -64,7 +64,9 @@ $GLOBALS['rolloutRace'] = true;
 handleExperimentUpdate('p', 'cta');
 rolloutCheck($GLOBALS['rolloutResponse'][0] === 409, 'stale prior status rejected');
 $stored = findExperimentRow('p', 'cta');
-rolloutCheck($stored['status'] === 'closed' && $stored['selected_variant'] === null, 'race cannot persist partial choice');
+// The race hook runs on this same test connection, so its mutation is rolled back with the failed edit.
+rolloutCheck($stored['status'] === 'active' && $stored['selected_variant'] === null, 'guarded transaction rolls back every partial choice');
+rolloutCheck(!getDb()->inTransaction(), 'failed status update finishes its transaction');
 echo "Rollout SQL route checks passed\n";
 getDb()->exec("UPDATE experiments SET status = 'active', selected_variant = NULL WHERE experiment_key = 'cta'");
 $GLOBALS['rolloutBody'] = ['name' => 'Renamed'];
@@ -73,7 +75,7 @@ $GLOBALS['rolloutRace'] = true;
 handleExperimentUpdate('p', 'cta');
 rolloutCheck($GLOBALS['rolloutResponse'][0] === 409, 'field-only stale prior status rejected');
 rolloutCheck(findExperimentRow('p', 'cta')['name'] === 'CTA', 'racing rename cannot mutate terminal row');
-rolloutCheck(findExperimentRow('p', 'cta')['status'] === 'shipped', 'concurrent shipment remains intact');
+rolloutCheck(findExperimentRow('p', 'cta')['status'] === 'active' && findExperimentRow('p', 'cta')['selected_variant'] === null, 'failed rename rolls back the same-connection race hook');
 getDb()->exec("UPDATE experiments SET status = 'active' WHERE experiment_key = 'cta'");
 // SQLite normally counts matched rows; emulate MySQL's unchanged-row zero count.
 getDb()->exec("CREATE TEMP TRIGGER unchanged_update BEFORE UPDATE ON experiments WHEN NEW.name = OLD.name BEGIN SELECT RAISE(IGNORE); END");
@@ -82,3 +84,19 @@ handleExperimentUpdate('p', 'cta');
 rolloutCheck($GLOBALS['rolloutResponse'][0] === 200, 'same-value zero-row patch succeeds when status unchanged');
 getDb()->exec('DROP TRIGGER unchanged_update');
 echo "Field-only race and zero-change checks passed\n";
+
+getDb()->exec("UPDATE experiments SET status = 'draft', selected_variant = NULL WHERE experiment_key = 'cta'");
+$GLOBALS['rolloutBody'] = ['status' => 'active']; handleExperimentUpdate('p', 'cta');
+$GLOBALS['rolloutBody'] = ['variants' => [['name'=>'a','weight'=>60],['name'=>'b','weight'=>40]]];
+handleExperimentUpdate('p', 'cta');
+rolloutCheck($GLOBALS['rolloutResponse'][0] === 200, 'live allocation changes accepted');
+$updated = findExperimentRow('p', 'cta');
+rolloutCheck((int)$updated['revision'] === 1 && count(json_decode($updated['history'], true)) === 1, 'allocation creates historical period');
+$GLOBALS['rolloutBody'] = ['status'=>'ended']; handleExperimentUpdate('p', 'cta');
+$GLOBALS['rolloutBody'] = ['action'=>'archive']; handleExperimentUpdate('p', 'cta');
+rolloutCheck((int)findExperimentRow('p','cta')['archived'] === 1, 'archive persisted');
+$GLOBALS['rolloutBody'] = ['action'=>'restore']; handleExperimentUpdate('p', 'cta');
+$GLOBALS['rolloutBody'] = ['action'=>'rerun']; handleExperimentUpdate('p', 'cta');
+$updated = findExperimentRow('p','cta');
+rolloutCheck($updated['status'] === 'draft' && (int)$updated['run_number'] === 2 && (int)$updated['revision'] === 2, 'rerun creates fresh draft and run');
+echo "Allocation and lifecycle checks passed\n";

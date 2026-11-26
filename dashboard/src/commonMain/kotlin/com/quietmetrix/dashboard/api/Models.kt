@@ -485,7 +485,7 @@ data class FunnelResultsResponse(
  *  as a variant's name+weight wherever the server's wire shape reuses it (see
  *  servers/ktor/.../experiments/ExperimentModels.kt's VariantSpec, which this mirrors). */
 @Serializable
-data class VariantDto(val name: String, val weight: Int)
+data class VariantDto(val name: String, val weight: Int, val label: String? = null, val description: String? = null)
 
 @Serializable
 data class ExperimentDto(
@@ -509,7 +509,24 @@ data class ExperimentDto(
     val languages: List<String>? = null,
     @SerialName("match_mode") val matchMode: String = "all",
     @SerialName("goal_event") val goalEvent: String? = null,
+    @SerialName("goal_label") val goalLabel: String? = null,
     @SerialName("icon_key") val iconKey: String? = null,
+    val description: String? = null,
+    @SerialName("run_number") val runNumber: Int = 1,
+    @SerialName("config_schema") val configSchema: Int = 2,
+    val archived: Boolean = false,
+    val history: List<ExperimentPeriodDto> = emptyList(),
+    val activity: List<ExperimentActivityDto> = emptyList(),
+)
+
+@Serializable
+data class ExperimentPeriodDto(
+    val revision: Int,
+    @SerialName("run_number") val runNumber: Int = 1,
+    val status: String = "ended",
+    val variants: List<VariantDto> = emptyList(),
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("ended_at") val endedAt: String? = null,
 )
 
 /** `limit` is null when the project's plan has no cap on experiments (paid plan, or self-host). */
@@ -530,7 +547,9 @@ data class CreateExperimentRequest(
     val languages: List<String>? = null,
     @SerialName("match_mode") val matchMode: String? = null,
     @SerialName("goal_event") val goalEvent: String? = null,
+    @SerialName("goal_label") val goalLabel: String? = null,
     @SerialName("icon_key") val iconKey: String? = null,
+    val description: String? = null,
 )
 
 @Serializable
@@ -548,7 +567,11 @@ data class UpdateExperimentRequest(
     val languages: List<String>? = null,
     @SerialName("match_mode") val matchMode: String? = null,
     @SerialName("goal_event") val goalEvent: String? = null,
+    @SerialName("goal_label") val goalLabel: String? = null,
     @SerialName("icon_key") val iconKey: String? = null,
+    val description: String? = null,
+    val action: String? = null,
+    @SerialName("expected_revision") val expectedRevision: Int? = null,
 )
 
 @Serializable
@@ -580,6 +603,7 @@ data class ExperimentResultsResponse(
     val basis: String = "selected_range",
     val variants: List<ExperimentVariantResultDto> = emptyList(),
     val comparison: ExperimentComparisonDto? = null,
+    val comparisons: List<ExperimentComparisonDto> = emptyList(),
 )
 
 /** Effective project entitlement contains no provider or consumption information. */
@@ -605,3 +629,9 @@ data class AiInsight(val text: String, val mode: String, val sources: List<Strin
 
 @Serializable
 data class McpAdminSettings(@SerialName("admin_enabled") val adminEnabled: Boolean)
+
+@Serializable
+data class ExperimentActivityDto(
+    val action: String, val at: String, val actor: String? = null, val revision: Int,
+    @SerialName("run_number") val runNumber: Int = 1, val details: String? = null,
+)

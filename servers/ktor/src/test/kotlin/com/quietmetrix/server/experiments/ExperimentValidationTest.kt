@@ -17,6 +17,13 @@ class ExperimentValidationTest {
     ) = ExperimentDefinition(key, name, screen, traffic, variants, countries)
 
     @Test
+    fun `five unequal allocations accepted and six rejected`() {
+        val variants = listOf(VariantSpec("a", 60), VariantSpec("b", 10), VariantSpec("c", 10), VariantSpec("d", 10), VariantSpec("e", 10))
+        assertTrue(ExperimentValidation.validate(valid(variants = variants)).isEmpty())
+        assertTrue(ExperimentValidation.validate(valid(variants = variants + VariantSpec("f", 0))).isNotEmpty())
+    }
+
+    @Test
     fun `a well-formed definition has no errors`() {
         assertTrue(ExperimentValidation.validate(valid()).isEmpty())
     }
@@ -42,12 +49,12 @@ class ExperimentValidationTest {
     }
 
     @Test
-    fun `exactly 2 variants are required`() {
+    fun `two through five variants are supported`() {
         assertTrue(ExperimentValidation.validate(valid(variants = listOf(VariantSpec("a", 100)))).isNotEmpty())
         assertTrue(
             ExperimentValidation.validate(
                 valid(variants = listOf(VariantSpec("a", 34), VariantSpec("b", 33), VariantSpec("c", 33))),
-            ).isNotEmpty(),
+            ).isEmpty(),
         )
     }
 

@@ -1,7 +1,14 @@
 package com.quietmetrix.dashboard.viewmodel
 
-import com.quietmetrix.dashboard.api.*
-import com.quietmetrix.dashboard.ui.screens.*
+import com.quietmetrix.dashboard.api.ExperimentComparisonDto
+import com.quietmetrix.dashboard.api.ExperimentDto
+import com.quietmetrix.dashboard.api.ExperimentResultsResponse
+import com.quietmetrix.dashboard.api.TimeRange
+import com.quietmetrix.dashboard.api.VariantDto
+import com.quietmetrix.dashboard.ui.screens.ExperimentAction
+import com.quietmetrix.dashboard.ui.screens.currentExperimentResults
+import com.quietmetrix.dashboard.ui.screens.detailActions
+import com.quietmetrix.dashboard.ui.screens.selectedVariantFor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -23,7 +30,7 @@ class ExperimentResultRangeTest {
         assertSame(sevenDays, rejected)
         assertNull(currentExperimentResults(rejected, experiment))
         assertNull(selectedVariantFor(ExperimentAction.Ship, experiment, currentExperimentResults(rejected, experiment)?.comparison))
-        assertEquals(ExperimentAction.KeepBaseline, detailActions(experiment, currentExperimentResults(rejected, experiment)?.comparison, true).first())
+        assertEquals(ExperimentAction.Pause, detailActions(experiment, currentExperimentResults(rejected, experiment)?.comparison, true).first())
         val accepted = sevenDays.acceptExperimentResults(result, "p", "cta", TimeRange.Day7)
         assertEquals(TimeRange.Day7, accepted.experimentResultsRange)
         assertEquals("b", selectedVariantFor(ExperimentAction.Ship, experiment, currentExperimentResults(accepted, experiment)?.comparison))

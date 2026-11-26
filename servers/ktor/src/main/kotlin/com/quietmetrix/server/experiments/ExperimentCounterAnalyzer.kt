@@ -22,7 +22,7 @@ data class ExperimentComparison(
     val winner: String?,
 )
 
-data class ExperimentAnalysis(val variants: List<ExperimentVariantResult>, val comparison: ExperimentComparison?)
+data class ExperimentAnalysis(val variants: List<ExperimentVariantResult>, val comparison: ExperimentComparison?, val comparisons: List<ExperimentComparison> = emptyList())
 
 /**
  * Turns `experiment{exp, variant, action}` counter cells into a per-variant comparison, mirrored
@@ -67,11 +67,11 @@ object ExperimentCounterAnalyzer {
         val revision = experiment.revision.toString()
         fun totals(cells: List<CounterRepository.CounterCell>) = cells
             .filter { it.dims["exp"] == key && it.dims["rev"] == revision }
-            .associate { it.dims["variant"] to it.n }
+            .groupBy { it.dims["variant"] }.mapValues { (_, cells) -> cells.sumOf { it.n } }
         val exposures = totals(exposureCells)
         val goals = totals(goalCells)
         val results = experiment.variants.mapIndexed { index, variant ->
-            val id = if (index == 0) "a" else "b"
+            val id = if (experiment.configSchema >= 3) variant.name else if (index == 0) "a" else "b"
             val n = exposures[id]
             val successes = goals[id]
             val failures = if (n != null && successes != null) (n - successes).coerceAtLeast(0) else null
@@ -79,7 +79,18 @@ object ExperimentCounterAnalyzer {
                 failures != null && failures >= MIN_SUCCESS_OR_FAILURE) successes.toDouble() / n.toDouble() else null
             ExperimentVariantResult(variant.name, n, successes, rate)
         }
-        return ExperimentAnalysis(results, buildV2Comparison(results))
+        return ExperimentAnalysis(results, buildV2Comparison(results), baselineComparisons(results))
+    }
+
+    private fun baselineComparisons(results: List<ExperimentVariantResult>): List<ExperimentComparison> {
+        val baseline = results.firstOrNull() ?: return emptyList()
+        val tests = results.size - 1
+        return results.drop(1).mapNotNull { challenger ->
+            val comparison = buildV2Comparison(listOf(baseline, challenger)) ?: return@mapNotNull null
+            val p = (comparison.pValue * tests).coerceAtMost(1.0)
+            comparison.copy(pValue = p, significant = p < 0.05,
+                winner = if (p < 0.05) if (challenger.rate!! > baseline.rate!!) challenger.name else baseline.name else null)
+        }
     }
 
     private fun buildV2Comparison(results: List<ExperimentVariantResult>): ExperimentComparison? {

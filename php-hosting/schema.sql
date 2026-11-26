@@ -134,10 +134,17 @@ CREATE TABLE IF NOT EXISTS experiments (
     experiment_key   VARCHAR(32)  NOT NULL,
     name             VARCHAR(255) NOT NULL,
     screen           VARCHAR(128) NULL,
+    description      TEXT NULL,
     status           VARCHAR(16)  NOT NULL DEFAULT 'draft',
     created_by       VARCHAR(64) NULL,
     creation_source  VARCHAR(32) NULL,
     selected_variant VARCHAR(32)  NULL,
+    run_number INT NOT NULL DEFAULT 1,
+    archived BOOLEAN NOT NULL DEFAULT FALSE,
+    history TEXT NULL,
+    goal_label VARCHAR(100) NULL,
+    activity TEXT NULL,
+    config_schema INT NOT NULL DEFAULT 2,
     traffic_percent  INT          NOT NULL DEFAULT 100,
     variants         JSON         NOT NULL,   -- [{name, weight}, {name, weight}]
     countries        JSON         NULL,       -- ["ES","FR"] or NULL = all countries
@@ -246,3 +253,12 @@ CREATE TABLE IF NOT EXISTS counter_batch_receipts_v2 (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS qm_maintenance_state (state_key VARCHAR(64) PRIMARY KEY, state_value TEXT NOT NULL) ENGINE=InnoDB;
+
+-- Retain only used keys after deletion so delayed events cannot contaminate another test.
+CREATE TABLE IF NOT EXISTS experiment_keys (
+    project_id VARCHAR(36) NOT NULL,
+    experiment_key VARCHAR(32) NOT NULL,
+    PRIMARY KEY (project_id, experiment_key),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+INSERT IGNORE INTO experiment_keys (project_id, experiment_key) SELECT project_id, experiment_key FROM experiments;

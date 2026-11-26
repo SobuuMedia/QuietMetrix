@@ -273,7 +273,7 @@ function counterReadExperimentCellsV2(string $projectId, string $metric, string 
         $dims = json_decode((string)$row['dims'], true) ?: [];
         if (($dims['exp'] ?? null) !== $experimentKey || (string)($dims['revision'] ?? '') !== (string)$revision) continue;
         $variant = $dims['variant'] ?? null;
-        if (!in_array($variant, ['a', 'b'], true)) continue;
+        if ((!is_string($variant) || !preg_match('/^[a-z0-9_]{1,32}$/', $variant))) continue;
         $groups[$variant] ??= ['n' => 0, 'contributors' => 0];
         $groups[$variant]['n'] += (int)$row['n'];
         $groups[$variant]['contributors'] += (int)$row['contributors'];

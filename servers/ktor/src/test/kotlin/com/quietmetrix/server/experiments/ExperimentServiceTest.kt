@@ -3,13 +3,16 @@ package com.quietmetrix.server.experiments
 import com.quietmetrix.server.persistence.ExperimentRepository
 import com.quietmetrix.server.persistence.ProjectRepository
 import com.quietmetrix.server.persistence.UserRepository
+import com.quietmetrix.server.persistence.tables.ExperimentKeys
 import com.quietmetrix.server.persistence.tables.Experiments
 import com.quietmetrix.server.persistence.tables.Projects
 import com.quietmetrix.server.persistence.tables.Users
 import com.quietmetrix.server.ratelimit.QuotaEnforcer
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -18,13 +21,44 @@ import kotlin.test.assertTrue
 
 class ExperimentServiceTest {
 
+    @Test
+    fun `deleted experiment keys cannot be reused by delayed event recipients`() {
+        val db = freshDb(); val (pid, repo) = seed(db); val svc = service(db, repo, false)
+        assertIs<ExperimentOutcome.Ok<*>>(svc.create(pid, createRequest()))
+        transaction(db) { SchemaUtils.create(com.quietmetrix.server.persistence.tables.Counters, com.quietmetrix.server.persistence.tables.CounterCellsV2) }
+        assertIs<ExperimentOutcome.Ok<*>>(svc.delete(pid, "checkout_cta"))
+        val rejected = assertIs<ExperimentOutcome.Error>(svc.create(pid, createRequest()))
+        assertEquals(409, rejected.status)
+        assertEquals("experiment_key_retired", rejected.code)
+        assertNull(repo.findByKey(pid, "checkout_cta"))
+    }
+
+    @Test
+    fun `allocation periods and reruns retain history`() {
+        val db = freshDb(); val (pid, repo) = seed(db); val svc = service(db, repo, false)
+        svc.create(pid, createRequest())
+        svc.update(pid, "checkout_cta", UpdateExperimentRequest(status = "active"))
+        val changed = assertIs<ExperimentOutcome.Ok<com.quietmetrix.server.persistence.ExperimentRecord>>(
+            svc.update(pid, "checkout_cta", UpdateExperimentRequest(variants = listOf(VariantSpec("a", 60), VariantSpec("b", 40))))).value
+        assertEquals(1, changed.history.size)
+        assertEquals(3, changed.configSchema)
+        assertIs<ExperimentOutcome.Error>(svc.update(pid, "checkout_cta", UpdateExperimentRequest(expectedRevision = changed.revision - 1, name = "stale")))
+        svc.update(pid, "checkout_cta", UpdateExperimentRequest(status = "ended"))
+        svc.update(pid, "checkout_cta", UpdateExperimentRequest(action = "archive"))
+        assertTrue(repo.findByKey(pid, "checkout_cta")!!.archived)
+        val rerun = assertIs<ExperimentOutcome.Ok<com.quietmetrix.server.persistence.ExperimentRecord>>(
+            svc.update(pid, "checkout_cta", UpdateExperimentRequest(action = "rerun"))).value
+        assertEquals("draft", rerun.status); assertEquals(2, rerun.runNumber)
+        assertEquals(2, rerun.history.size); assertNull(rerun.startedAt)
+    }
+
     private fun freshDb(): Database =
         Database.connect(
             "jdbc:h2:mem:experimentservice_${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1", "org.h2.Driver", "sa", "",
         )
 
     private fun seed(db: Database): Pair<Long, ExperimentRepository> {
-        transaction(db) { SchemaUtils.create(Users, Projects, Experiments) }
+        transaction(db) { SchemaUtils.create(Users, Projects, Experiments, ExperimentKeys, com.quietmetrix.server.persistence.tables.Counters, com.quietmetrix.server.persistence.tables.CounterCellsV2) }
         UserRepository(db).create("admin@quietmetrix.com", "password123")
         val projectRepo = ProjectRepository(db)
         val apiKey = projectRepo.create("demo", null, 1L)

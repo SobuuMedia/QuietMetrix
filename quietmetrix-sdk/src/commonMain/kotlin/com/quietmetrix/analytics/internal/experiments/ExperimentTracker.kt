@@ -97,7 +97,7 @@ internal object ExperimentTracker {
         val store = createPersistentStore(config.storageKeyPrefix)
         for (spec in ExperimentClient.activeV2SpecsForGoal(eventKey)) {
             val variant = store.get(v2Marker("exposure", spec.key, spec.revision)) ?: continue
-            if (variant in setOf("a", "b")) onV2Goal(spec.key, spec.revision, variant)
+            if (spec.variants.any { it.id == variant }) onV2Goal(spec.key, spec.revision, variant)
         }
     }
 

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -84,6 +85,7 @@ class McpServer(private val client: QuietMetrixClient, private val env: Map<Stri
             add(analyticsToolSchema("quietmetrix_list_experiments", "Lists experiment definitions and statuses. Discover keys before editing; create/edit requires enabled MCP admin access.", withRange = false))
             add(analyticsManagementToolSchema("experiments", false))
             add(analyticsManagementToolSchema("experiments", true))
+            add(experimentResultsToolSchema())
             add(analyticsManagementToolSchema("funnels", false))
             add(analyticsManagementToolSchema("funnels", true))
         }
@@ -106,6 +108,7 @@ class McpServer(private val client: QuietMetrixClient, private val env: Map<Stri
             "quietmetrix_list_experiments" -> callProjectRead(arguments) { url, token, projectId, _ -> client.listExperiments(url, token, projectId) }
             "quietmetrix_create_experiment" -> callAnalyticsManagement(arguments, "experiments", false)
             "quietmetrix_update_experiment" -> callAnalyticsManagement(arguments, "experiments", true)
+            "quietmetrix_get_experiment_results" -> callExperimentResults(arguments)
             "quietmetrix_create_funnel" -> callAnalyticsManagement(arguments, "funnels", false)
             "quietmetrix_update_funnel" -> callAnalyticsManagement(arguments, "funnels", true)
             else -> toolError("Unknown tool: $name")
@@ -206,6 +209,23 @@ class McpServer(private val client: QuietMetrixClient, private val env: Map<Stri
             ?: return toolError("Missing required 'funnel_key' argument — call quietmetrix_list_funnels first to find one.")
         return callProjectRead(arguments) { url, token, projectId, range ->
             client.getFunnelResults(url, token, projectId, funnelKey, range)
+        }
+    }
+
+    private suspend fun callExperimentResults(arguments: JsonObject): JsonObject {
+        fun string(name: String) = (arguments[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val projectId = string("project_id")?.takeIf { it.matches(Regex("^[A-Za-z0-9_-]+$")) }
+            ?: return toolError("A valid project_id is required; call quietmetrix_list_projects first.")
+        val key = string("experiment_key")?.takeIf { it.matches(Regex("^[a-z0-9_]{1,32}$")) }
+            ?: return toolError("A valid experiment_key is required; call quietmetrix_list_experiments first.")
+        val revision = if ("revision" in arguments) {
+            (arguments["revision"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 }
+                ?: return toolError("revision must be a non-negative integer from the experiment's history.")
+        } else null
+        if ("range" in arguments && (string("range") == null || !RangeToken.isValid(string("range")!!)))
+            return toolError("Invalid range; expected one of ${RangeToken.VALID.sorted().joinToString(", ")}.")
+        return callProjectRead(arguments) { url, token, _, range ->
+            client.getExperimentResults(url, token, projectId, key, range, revision)
         }
     }
 

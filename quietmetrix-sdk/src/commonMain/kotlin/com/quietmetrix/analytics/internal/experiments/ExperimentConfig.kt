@@ -46,11 +46,13 @@ internal data class ExperimentV2ItemDto(
     val mode: String,
     val status: String,
     @SerialName("placement_key") val placementKey: String? = null,
-    @SerialName("b_percent") val bPercent: Int,
+    @SerialName("b_percent") val bPercent: Int = 50,
     val variants: List<ExperimentV2VariantDto>,
     val audience: ExperimentV2AudienceDto = ExperimentV2AudienceDto(),
     @SerialName("goal_event") val goalEvent: String? = null,
     @SerialName("selected_variant") val selectedVariant: String? = null,
+    @SerialName("config_schema") val configSchema: Int = 2,
+    @SerialName("traffic_percent") val trafficPercent: Int = 100,
 )
 
 @Serializable
@@ -135,3 +137,33 @@ internal fun isValidExperimentV2ConfigJson(json: String): Boolean = try {
 } catch (_: Exception) {
     false
 }
+
+/** Capability-gated named variants. V2 remains strict so old A/B clients never assign C–E. */
+internal fun parseExperimentV3Config(json: String): Map<String, ExperimentV2ItemDto> = try {
+    val envelope = configJson.decodeFromString(ExperimentV2ConfigResponseDto.serializer(), json)
+    if (envelope.schema != 3) emptyMap() else envelope.experiments.filter { item ->
+        item.revision > 0 && item.trafficPercent in 1..100 && item.status in setOf("active", "shipped") &&
+            item.mode in setOf("visibility", "variants") && item.variants.size in 2..5 &&
+            item.variants.map { it.id }.distinct().size == item.variants.size &&
+            item.variants.all { it.id.matches(Regex("^[a-z0-9_]{1,32}$")) && it.id != "none" && it.weight in 0..100 } &&
+            item.variants.sumOf { it.weight } == 100 &&
+            (item.selectedVariant == null || item.variants.any { it.id == item.selectedVariant }) &&
+            item.audience.matchMode in setOf("all", "any")
+    }.associateBy { it.key }
+} catch (_: Exception) { emptyMap() }
+
+internal fun isValidExperimentV3ConfigJson(json: String): Boolean = try {
+    configJson.decodeFromString(ExperimentV2ConfigResponseDto.serializer(), json).schema == 3
+} catch (_: Exception) { false }
+
+/** Stable weighted assignment, scoped to the immutable allocation revision. */
+internal fun experimentV3VariantForSeed(spec: ExperimentV2ItemDto, localSeed: String): String {
+    spec.selectedVariant?.let { return it }
+    if (spec.configSchema == 2) return experimentV2VariantForSeed(spec, localSeed)
+    val bucket = bucketOf("${spec.key}:${spec.revision}:$localSeed")
+    var end = 0
+    return spec.variants.first { end += it.weight; bucket < end }.id
+}
+
+internal fun experimentV3IsEnrolled(spec: ExperimentV2ItemDto, localSeed: String): Boolean =
+    bucketOf("${spec.key}:${spec.revision}:enroll:$localSeed") < spec.trafficPercent

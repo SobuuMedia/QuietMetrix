@@ -28,6 +28,22 @@ class ExperimentCounterAnalyzerTest {
     )
 
     @Test
+    fun `five named variants produce corrected baseline comparisons`() {
+        val variants = listOf("control", "red", "blue", "green", "purple").map { VariantSpec(it, 20) }
+        val exp = experiment().copy(variants = variants, configSchema = 3, revision = 3)
+        fun totals(goal: Boolean) = variants.map { variant ->
+            CounterRepository.CounterCell(mapOf("exp" to exp.experimentKey, "rev" to "3", "variant" to variant.name),
+                if (!goal) 1000L else if (variant.name == "control") 100L else 200L, 1000)
+        }
+        val result = ExperimentCounterAnalyzer.analyzeV2(exp, totals(false), totals(true))
+        assertEquals(5, result.variants.size)
+        assertEquals(1000L, result.variants.last().impressions)
+        assertNull(result.comparison)
+        assertEquals(4, result.comparisons.size)
+        assertTrue(result.comparisons.all { it.baseline == "control" && it.pValue in 0.0..1.0 })
+    }
+
+    @Test
     fun `both variants present with enough sample produces rates and a comparison`() {
         val cells = listOf(
             cell("checkout_cta", "a", "impression", 1000),

@@ -125,6 +125,7 @@ data class DashboardState(
     /** Null when the project's plan has no cap (paid plan, or self-host). */
     val experimentLimit: Int? = null,
     val selectedExperimentKey: String? = null,
+    val selectedExperimentRevision: Int? = null,
     val experimentResults: ExperimentResultsResponse? = null,
     /** Request window associated with the accepted experiment result, never inferred from visible controls. */
     val experimentResultsRange: TimeRange? = null,
@@ -132,6 +133,8 @@ data class DashboardState(
     val experimentsGuideStep: Int = 0,
     /** Set when the most recent create-experiment call was rejected with `experiment_limit_reached`. */
     val experimentLimitReached: Boolean = false,
+    val experimentSaving: Boolean = false,
+    val experimentSaveError: UiError? = null,
     // User management + API-key UX
     val users: List<ApiManagedUser> = emptyList(),
     val members: Map<String, List<ApiMember>> = emptyMap(),
@@ -977,36 +980,33 @@ class DashboardViewModel(
         val projectId = snapshot.currentProjectId ?: return
         val key = snapshot.selectedExperimentKey ?: return
         loadAnalytics(DataSection.ExperimentResults, "GET /projects/{id}/experiments/{key}/results", snapshot,
-            fetch = { previous, anchor -> api.experimentResults(projectId, key, snapshot.range, previous = previous, anchor = anchor) },
+            fetch = { previous, anchor -> api.experimentResults(projectId, key, snapshot.range, previous = previous, anchor = anchor, revision = snapshot.selectedExperimentRevision) },
             accept = { result, previous ->
                 if (previous) copy(comparison = comparison.copy(experiment = result)) else copy(experimentResults = result, experimentResultsRange = snapshot.range)
             })
     }
 
     fun selectExperiment(experimentKey: String) {
-        _state.update { it.copy(selectedExperimentKey = experimentKey, experimentResults = null, experimentResultsRange = null, comparison = it.comparison.copy(experiment = null), analyticsRevision = it.analyticsRevision + 1, drillDown = null) }
+        _state.update { it.copy(selectedExperimentKey = experimentKey, selectedExperimentRevision = null, experimentResults = null, experimentResultsRange = null, comparison = it.comparison.copy(experiment = null), analyticsRevision = it.analyticsRevision + 1, drillDown = null) }
+        scope.launch { loadExperimentResultsOnce() }
+    }
+
+    fun selectExperimentRevision(revision: Int?) {
+        _state.update { it.copy(selectedExperimentRevision = revision, experimentResults = null, experimentResultsRange = null, analyticsRevision = it.analyticsRevision + 1) }
         scope.launch { loadExperimentResultsOnce() }
     }
 
     /** Creates a `draft` experiment. On `experiment_limit_reached`, sets
      *  [DashboardState.experimentLimitReached] instead of the generic error path so the
      *  create form can show the free-plan upgrade message specifically. */
-    fun createExperiment(request: CreateExperimentRequest) {
-        val projectId = _state.value.currentProjectId ?: return
-        scope.launch {
-            try {
-                api.createExperiment(projectId, request)
-                _state.update { it.copy(experimentLimitReached = false) }
-                loadExperimentsOnce()
-            } catch (e: ApiException) {
-                if (e.code == "experiment_limit_reached") {
-                    _state.update { it.copy(experimentLimitReached = true) }
-                } else {
-                    _state.update { it.copy(error = e.toUiError("POST /projects/{id}/experiments")) }
-                }
-            } catch (e: Throwable) {
-                _state.update { it.copy(error = e.toUiError("POST /projects/{id}/experiments")) }
-            }
+    fun clearExperimentSaveError() { _state.update { it.copy(experimentSaveError = null) } }
+
+    fun createExperiment(request: CreateExperimentRequest, onSuccess: () -> Unit = {}) {
+        mutateExperiment("Create experiment", onSuccess) { projectId ->
+            val created = api.createExperiment(projectId, request)
+            _state.update { if (it.currentProjectId == projectId) it.copy(selectedExperimentKey = created.key,
+                selectedExperimentRevision = null, experimentResults = null, experimentResultsRange = null,
+                comparison = it.comparison.copy(experiment = null), experimentLimitReached = false, analyticsRevision = it.analyticsRevision + 1) else it }
         }
     }
 
@@ -1014,14 +1014,36 @@ class DashboardViewModel(
         _state.update { it.copy(experimentLimitReached = false) }
     }
 
-    fun updateExperiment(experimentKey: String, request: UpdateExperimentRequest) {
-        val projectId = _state.value.currentProjectId ?: return
+    fun updateExperiment(experimentKey: String, request: UpdateExperimentRequest, onSuccess: () -> Unit = {}) {
+        mutateExperiment("Save experiment", onSuccess) { projectId ->
+            api.updateExperiment(projectId, experimentKey, request)
+            _state.update { if (it.currentProjectId == projectId) it.copy(selectedExperimentRevision = null,
+                experimentResults = null, experimentResultsRange = null, comparison = it.comparison.copy(experiment = null),
+                analyticsRevision = it.analyticsRevision + 1) else it }
+        }
+    }
+
+    /** One mutation at a time; never close a form or announce success before the server accepts it. */
+    private fun mutateExperiment(operation: String, onSuccess: () -> Unit, write: suspend (String) -> Unit) {
+        val snapshot = _state.value
+        val projectId = snapshot.currentProjectId ?: return
+        if (snapshot.experimentSaving || !snapshot.canWriteExperiments) return
+        _state.update { it.copy(experimentSaving = true, experimentSaveError = null) }
         scope.launch {
             try {
-                api.updateExperiment(projectId, experimentKey, request)
-                loadExperimentsOnce()
+                write(projectId)
+                if (_state.value.currentProjectId == projectId && _state.value.token == snapshot.token) {
+                    loadExperimentsOnce()
+                    onSuccess()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Throwable) {
-                _state.update { it.copy(error = e.toUiError("PATCH /projects/{id}/experiments/{key}")) }
+                _state.update { if (it.currentProjectId == projectId && it.token == snapshot.token) it.copy(
+                    experimentSaveError = e.toUiError(operation),
+                    experimentLimitReached = e is ApiException && e.code == "experiment_limit_reached",
+                ) else it }
+            } finally {
+                _state.update { it.copy(experimentSaving = false) }
             }
         }
     }
@@ -1031,24 +1053,17 @@ class DashboardViewModel(
         _state.update { it.copy(expertMode = !it.expertMode) }
     }
 
-    /** Convenience for the status-only transitions the list screen's action buttons trigger
-     *  (Start/Pause/Resume/End) — see ExperimentsLogic.availableActions(). */
-    fun changeExperimentStatus(experimentKey: String, status: String, selectedVariant: String? = null) {
-        updateExperiment(experimentKey, UpdateExperimentRequest(status = status, selectedVariant = selectedVariant))
+    fun changeExperimentStatus(experimentKey: String, status: String, selectedVariant: String? = null, onSuccess: () -> Unit = {}) {
+        val revision = _state.value.experiments.find { it.key == experimentKey }?.revision
+        updateExperiment(experimentKey, UpdateExperimentRequest(status = status, selectedVariant = selectedVariant, expectedRevision = revision), onSuccess)
     }
 
-    fun deleteExperiment(experimentKey: String) {
-        val projectId = _state.value.currentProjectId ?: return
-        scope.launch {
-            try {
-                api.deleteExperiment(projectId, experimentKey)
-                _state.update {
-                    it.copy(selectedExperimentKey = if (it.selectedExperimentKey == experimentKey) null else it.selectedExperimentKey)
-                }
-                loadExperimentsOnce()
-            } catch (e: Throwable) {
-                _state.update { it.copy(error = e.toUiError("DELETE /projects/{id}/experiments/{key}")) }
-            }
+    fun deleteExperiment(experimentKey: String, onSuccess: () -> Unit = {}) {
+        mutateExperiment("Delete experiment", onSuccess) { projectId ->
+            api.deleteExperiment(projectId, experimentKey)
+            _state.update { if (it.currentProjectId == projectId) it.copy(
+                selectedExperimentKey = if (it.selectedExperimentKey == experimentKey) null else it.selectedExperimentKey,
+            ) else it }
         }
     }
 

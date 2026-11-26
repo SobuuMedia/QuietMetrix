@@ -241,6 +241,11 @@ if ($method === 'GET' && $uri === '/api/v1/experiments/config') {
     handleExperimentsConfig();
     exit;
 }
+if ($method === 'GET' && $uri === '/api/v3/experiments/config') {
+    require_once __DIR__ . '/src/routes/experiments.php';
+    handleExperimentsConfigV3();
+    exit;
+}
 if ($method === 'GET' && $uri === '/api/v2/sdk/experiments') {
     require_once __DIR__ . '/src/routes/experiments.php';
     handleExperimentsConfigV2();

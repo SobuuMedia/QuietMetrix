@@ -192,7 +192,7 @@ class ExperimentsScreenshotTest {
         val card = onAllNodesWithText(fixture.name)[0].fetchSemanticsNode().boundsInRoot
         val detail = onAllNodesWithText("Running")[1].fetchSemanticsNode().boundsInRoot
         assertTrue(detail.top >= card.bottom, "Detail must stack below the list at a constrained tablet width")
-        for (label in listOf("Pause", "End")) {
+        for (label in listOf("Pause", "Finish experiment")) {
             val node = onNodeWithText(label)
             val bounds = node.fetchSemanticsNode().boundsInRoot
             assertTrue(bounds.width > 0f && bounds.left >= 0f && bounds.right <= 560f, "$label must remain inside the body")

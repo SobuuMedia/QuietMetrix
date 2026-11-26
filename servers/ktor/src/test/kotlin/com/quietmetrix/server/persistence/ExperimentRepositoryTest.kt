@@ -2,6 +2,7 @@ package com.quietmetrix.server.persistence
 
 import com.quietmetrix.server.experiments.ExperimentDefinition
 import com.quietmetrix.server.experiments.VariantSpec
+import com.quietmetrix.server.persistence.tables.ExperimentKeys
 import com.quietmetrix.server.persistence.tables.Experiments
 import com.quietmetrix.server.persistence.tables.Projects
 import com.quietmetrix.server.persistence.tables.Users
@@ -23,7 +24,7 @@ class ExperimentRepositoryTest {
         )
 
     private fun seed(db: Database): Pair<ExperimentRepository, Long> {
-        transaction(db) { SchemaUtils.create(Users, Projects, Experiments) }
+        transaction(db) { SchemaUtils.create(Users, Projects, Experiments, ExperimentKeys, com.quietmetrix.server.persistence.tables.Counters, com.quietmetrix.server.persistence.tables.CounterCellsV2) }
         val userRepo = UserRepository(db)
         val projectRepo = ProjectRepository(db)
         userRepo.create("admin@quietmetrix.com", "password123")
@@ -61,6 +62,17 @@ class ExperimentRepositoryTest {
         assertNull(found.countries)
         assertNull(found.startedAt)
         assertNull(found.endedAt)
+    }
+
+    @Test
+    fun `description can be created updated and cleared`() {
+        val (repo, pid) = seed(freshDb())
+        repo.create(pid, definition().copy(description = "Compare two checkout buttons"))
+        assertEquals("Compare two checkout buttons", repo.listForProject(pid).single().description)
+        repo.update(pid, "checkout_cta", ExperimentUpdate(description = "Updated description"))
+        assertEquals("Updated description", repo.findByKey(pid, "checkout_cta")?.description)
+        repo.update(pid, "checkout_cta", ExperimentUpdate(description = ""))
+        assertNull(repo.findByKey(pid, "checkout_cta")?.description)
     }
 
     @Test

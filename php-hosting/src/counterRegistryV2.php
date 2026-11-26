@@ -63,7 +63,7 @@ function counterV2Validate(string $metric, array $dims): array {
         if (!$validDate('entry_day') || $revision === false || $revision < $minimumRevision || $step === false || $step < 1 || $step > 10) return ['valid' => false, 'reason' => 'funnel_step_invalid'];
     } elseif (in_array($metric, ['experiment_exposure_v2','experiment_goal_v2'], true)) {
         $revision = filter_var($dims['revision'], FILTER_VALIDATE_INT);
-        if ($revision === false || $revision < 1 || !in_array($dims['variant'], ['a','b'], true)) return ['valid' => false, 'reason' => 'experiment_cell_invalid'];
+        if ($revision === false || $revision < 1 || (!preg_match('/^[a-z0-9_]{1,32}$/', $dims['variant']) || $dims['variant'] === 'none')) return ['valid' => false, 'reason' => 'experiment_cell_invalid'];
     }
     ksort($dims);
     $canonical = implode("\x1e", array_map(static fn($k, $v) => $k . "\x1f" . $v, array_keys($dims), array_values($dims)));
@@ -74,6 +74,7 @@ function counterV2Validate(string $metric, array $dims): array {
 function counterV2CardinalityHash(string $metric, array $dims): string {
     unset($dims['entry_day'], $dims['end_day']);
     if ($metric === 'witness_window_v2') unset($dims['target_hash']);
+    if (in_array($metric, ['experiment_exposure_v2', 'experiment_goal_v2'], true)) unset($dims['revision']);
     ksort($dims);
     $canonical = implode("\x1e", array_map(static fn($k, $v) => $k . "\x1f" . $v, array_keys($dims), array_values($dims)));
     return hash('sha256', $canonical);

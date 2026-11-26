@@ -11,6 +11,20 @@ function v2Check(string $name, $expected, $actual): void {
     else echo "  ok: {$name}\n";
 }
 
+foreach (['experiment_exposure_v2', 'experiment_goal_v2'] as $metric) {
+    $previous = ['exp'=>'checkout', 'revision'=>'1', 'variant'=>'option_e'];
+    $current = array_replace($previous, ['revision'=>'12']);
+    $old = counterV2Validate($metric, $previous); $new = counterV2Validate($metric, $current);
+    v2Check("$metric accepts historical named period", true, $old['valid']);
+    v2Check("$metric accepts current named period", true, $new['valid']);
+    v2Check("$metric separates revision counters", false, $old['hash'] === $new['hash']);
+    v2Check("$metric period does not exhaust cardinality budget", counterV2CardinalityHash($metric, $previous), counterV2CardinalityHash($metric, $current));
+    foreach (['none', 'Option E', 'OPTION_E'] as $variant) {
+        v2Check("$metric rejects invalid variant $variant", false, counterV2Validate($metric, array_replace($previous, ['variant'=>$variant]))['valid']);
+    }
+    v2Check("$metric rejects zero revision", false, counterV2Validate($metric, array_replace($previous, ['revision'=>'0']))['valid']);
+}
+
 $valid = counterV2Validate('screen_view_v2', ['screen' => 'home']);
 $funnel = ['namespace'=>'legacy', 'f'=>'website_store_click', 'revision'=>'0', 'step'=>'1', 'entry_day'=>'2026-11-14'];
 v2Check('legacy SDK revision zero remains accepted', true, counterV2Validate('funnel_step_v2', $funnel)['valid']);

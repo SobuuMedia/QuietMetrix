@@ -69,3 +69,32 @@ private fun rememberPinnedExperimentDecision(key: String): ExperimentDecision {
     }
     return resolved
 }
+
+/**
+ * Renders any of two through five named alternatives. Handle every configured ID in [content].
+ * Loading, ineligible and unavailable states render [fallback]. Configuration changes apply on
+ * the next app launch; the selected revision stays stable for this SDK session.
+ */
+@Composable
+fun NamedExperimentVariants(
+    key: String,
+    fallback: @Composable () -> Unit,
+    content: @Composable (variantId: String) -> Unit,
+) {
+    var decision by remember(key) {
+        mutableStateOf<com.quietmetrix.analytics.NamedExperimentDecision>(com.quietmetrix.analytics.NamedExperimentDecision.Pending)
+    }
+    DisposableEffect(key) {
+        val subscription = com.quietmetrix.analytics.observeNamedExperiment(key) { update ->
+            Snapshot.withMutableSnapshot { decision = update }
+        }
+        onDispose { subscription.close() }
+    }
+    when (val resolved = decision) {
+        is com.quietmetrix.analytics.NamedExperimentDecision.Ready -> {
+            content(resolved.variantId)
+            LaunchedEffect(resolved) { com.quietmetrix.analytics.recordNamedExperimentExposure(resolved) }
+        }
+        else -> fallback()
+    }
+}

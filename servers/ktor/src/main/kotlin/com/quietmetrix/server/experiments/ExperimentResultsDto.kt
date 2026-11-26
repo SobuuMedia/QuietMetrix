@@ -12,6 +12,7 @@ data class ExperimentResultsResponse(
     val basis: String = "selected_range",
     val variants: List<ExperimentVariantResultDto>,
     val comparison: ExperimentComparisonDto? = null,
+    val comparisons: List<ExperimentComparisonDto> = emptyList(),
 )
 
 @Serializable

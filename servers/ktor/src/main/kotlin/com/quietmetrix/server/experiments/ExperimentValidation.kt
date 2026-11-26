@@ -18,6 +18,7 @@ object ExperimentValidation {
     /** All violations of [definition], or an empty list when it is valid. */
     fun validate(definition: ExperimentDefinition): List<String> {
         val errors = mutableListOf<String>()
+        if ((definition.goalLabel?.length ?: 0) > 100) errors.add("goal_label must be at most 100 characters")
 
         if (!KEY_REGEX.matches(definition.experimentKey)) {
             errors.add("key must match ^[a-z0-9_]{1,32}$")
@@ -32,11 +33,13 @@ object ExperimentValidation {
             errors.add("traffic_percent must be between 1 and 100")
         }
 
-        if (definition.variants.size != 2) {
-            errors.add("exactly 2 variants are required")
+        if (definition.mode == "visibility" && definition.variants.size != 2) errors.add("visibility experiments require exactly 2 variants")
+        if (definition.variants.size !in 2..5) {
+            errors.add("between 2 and 5 variants are required")
         } else {
-            val (a, b) = definition.variants
             for (v in definition.variants) {
+                if ((v.label?.length ?: 0) > 100) errors.add("variant label must be at most 100 characters")
+                if ((v.description?.length ?: 0) > 500) errors.add("variant description must be at most 500 characters")
                 if (!VARIANT_NAME_REGEX.matches(v.name)) {
                     errors.add("variant name '${v.name}' must match ^[a-z0-9_]{1,32}$")
                 }
@@ -49,10 +52,10 @@ object ExperimentValidation {
                     errors.add("variant '${v.name}' weight must be between $minWeight and $maxWeight")
                 }
             }
-            if (a.name == b.name) {
+            if (definition.variants.map { it.name }.distinct().size != definition.variants.size) {
                 errors.add("variant names must be distinct")
             }
-            if (a.weight + b.weight != 100) {
+            if (definition.variants.sumOf { it.weight } != 100) {
                 errors.add("variant weights must sum to 100")
             }
         }

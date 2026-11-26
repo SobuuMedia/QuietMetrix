@@ -13,7 +13,7 @@ plugins {
 }
 
 group = "io.github.sobuumedia"
-version = "0.8.3"
+version = "0.8.4"
 
 kotlin {
     compilerOptions {

@@ -23,6 +23,9 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
+
+internal fun experimentUpdateBody(request: UpdateExperimentRequest) = Json.encodeToJsonElement(request)
 
 /**
  * Thin Ktor-based wrapper around the QuietMetrix HTTP API. The dashboard talks
@@ -508,7 +511,7 @@ class ApiClient(private val baseUrl: String) {
         val res = client.patch(url("/projects/$projectId/experiments/$experimentKey")) {
             contentType(ContentType.Application.Json)
             token?.let { header("Authorization", "Bearer $it") }
-            setBody(request)
+            setBody(experimentUpdateBody(request))
         }
         ensureSuccess(res)
         return res.body()
@@ -521,8 +524,8 @@ class ApiClient(private val baseUrl: String) {
         ensureSuccess(res)
     }
 
-    suspend fun experimentResults(projectId: String, experimentKey: String, range: TimeRange, previous: Boolean = false, anchor: String? = null): ExperimentResultsResponse {
-        val res = client.get(url("/projects/$projectId/experiments/$experimentKey/results?range=${range.token}${analyticsWindowQuery(previous, anchor)}")) {
+    suspend fun experimentResults(projectId: String, experimentKey: String, range: TimeRange, previous: Boolean = false, anchor: String? = null, revision: Int? = null): ExperimentResultsResponse {
+        val res = client.get(url("/projects/$projectId/experiments/$experimentKey/results?range=${range.token}${analyticsWindowQuery(previous, anchor)}${revision?.let { "&revision=$it" }.orEmpty()}")) {
             token?.let { header("Authorization", "Bearer $it") }
         }
         ensureSuccess(res)

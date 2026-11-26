@@ -63,6 +63,7 @@ fun updateAudience(countryCode: String?, languageTag: String?) {
 
 /** Shared only with the legacy name-based API; the device locale is never consulted. */
 internal fun currentAudienceCountryCode(): String? = currentCountryCode
+internal fun currentAudienceLanguageTag(): String? = currentLanguageTag
 
 /** Observes a decision and immediately calls [listener] with the current state. Close to detach. */
 fun observeExperiment(key: String, listener: (ExperimentDecision) -> Unit): ExperimentSubscription {

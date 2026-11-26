@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,7 +49,6 @@ import com.quietmetrix.dashboard.api.VariantDto
 import com.quietmetrix.dashboard.nav.WindowSizeClass
 import com.quietmetrix.dashboard.nav.classifyWindow
 import com.quietmetrix.dashboard.resources.Res
-import com.quietmetrix.dashboard.resources.action_got_it
 import com.quietmetrix.dashboard.resources.experiment_action_close
 import com.quietmetrix.dashboard.resources.experiment_action_delete
 import com.quietmetrix.dashboard.resources.experiment_action_end
@@ -61,11 +59,12 @@ import com.quietmetrix.dashboard.resources.experiment_action_ship
 import com.quietmetrix.dashboard.resources.experiment_action_start
 import com.quietmetrix.dashboard.resources.experiment_audience_everyone
 import com.quietmetrix.dashboard.resources.experiment_audience_help
-import com.quietmetrix.dashboard.resources.experiment_b_percent_label
 import com.quietmetrix.dashboard.resources.experiment_confirm_rollout
 import com.quietmetrix.dashboard.resources.experiment_confirm_stop
 import com.quietmetrix.dashboard.resources.experiment_confirm_title
 import com.quietmetrix.dashboard.resources.experiment_delete_confirm_body
+import com.quietmetrix.dashboard.resources.experiment_description_label
+import com.quietmetrix.dashboard.resources.experiment_edit_metadata
 import com.quietmetrix.dashboard.resources.experiment_editor_cancel
 import com.quietmetrix.dashboard.resources.experiment_editor_countries_hint
 import com.quietmetrix.dashboard.resources.experiment_editor_countries_invalid
@@ -76,10 +75,6 @@ import com.quietmetrix.dashboard.resources.experiment_editor_name_label
 import com.quietmetrix.dashboard.resources.experiment_editor_screen_label
 import com.quietmetrix.dashboard.resources.experiment_editor_submit
 import com.quietmetrix.dashboard.resources.experiment_editor_title
-import com.quietmetrix.dashboard.resources.experiment_editor_variant_a_label
-import com.quietmetrix.dashboard.resources.experiment_editor_variant_b_label
-import com.quietmetrix.dashboard.resources.experiment_empty
-import com.quietmetrix.dashboard.resources.experiment_explain_question
 import com.quietmetrix.dashboard.resources.experiment_goal_event_hint
 import com.quietmetrix.dashboard.resources.experiment_goal_event_invalid
 import com.quietmetrix.dashboard.resources.experiment_goal_event_label
@@ -90,16 +85,17 @@ import com.quietmetrix.dashboard.resources.experiment_hero_prefix
 import com.quietmetrix.dashboard.resources.experiment_languages_hint
 import com.quietmetrix.dashboard.resources.experiment_languages_invalid
 import com.quietmetrix.dashboard.resources.experiment_languages_label
-import com.quietmetrix.dashboard.resources.experiment_limit_reached_message
+import com.quietmetrix.dashboard.resources.experiment_manage_placement
+import com.quietmetrix.dashboard.resources.experiment_manage_traffic
 import com.quietmetrix.dashboard.resources.experiment_match_all
 import com.quietmetrix.dashboard.resources.experiment_match_any
 import com.quietmetrix.dashboard.resources.experiment_match_mode_label
+import com.quietmetrix.dashboard.resources.experiment_metadata_save
 import com.quietmetrix.dashboard.resources.experiment_mode_label
 import com.quietmetrix.dashboard.resources.experiment_mode_variants
 import com.quietmetrix.dashboard.resources.experiment_mode_visibility
 import com.quietmetrix.dashboard.resources.experiment_new
 import com.quietmetrix.dashboard.resources.experiment_none_selected
-import com.quietmetrix.dashboard.resources.experiment_review_allocation
 import com.quietmetrix.dashboard.resources.experiment_review_audience
 import com.quietmetrix.dashboard.resources.experiment_review_goal
 import com.quietmetrix.dashboard.resources.experiment_review_languages
@@ -111,9 +107,6 @@ import com.quietmetrix.dashboard.resources.experiment_status_paused
 import com.quietmetrix.dashboard.resources.experiment_status_running
 import com.quietmetrix.dashboard.resources.experiment_status_shipped
 import com.quietmetrix.dashboard.resources.experiment_traffic_label
-import com.quietmetrix.dashboard.resources.experiment_usage_line
-import com.quietmetrix.dashboard.resources.experiment_variant_allocation_label
-import com.quietmetrix.dashboard.resources.experiment_variants_split
 import com.quietmetrix.dashboard.resources.experiment_visibility_allocation_label
 import com.quietmetrix.dashboard.resources.experiment_wizard_back
 import com.quietmetrix.dashboard.resources.experiment_wizard_countries_summary
@@ -127,35 +120,27 @@ import com.quietmetrix.dashboard.resources.ic_plus
 import com.quietmetrix.dashboard.theme.LocalExtendedColors
 import com.quietmetrix.dashboard.ui.components.CodeSnippetPanel
 import com.quietmetrix.dashboard.ui.components.ConfirmDialog
-import com.quietmetrix.dashboard.ui.components.ContentState
 import com.quietmetrix.dashboard.ui.components.DashboardCard
 import com.quietmetrix.dashboard.ui.components.EmojiVector
 import com.quietmetrix.dashboard.ui.components.EmptyState
-import com.quietmetrix.dashboard.ui.components.InlineErrorNotice
 import com.quietmetrix.dashboard.ui.components.KpiCard
-import com.quietmetrix.dashboard.ui.components.KpiSkeleton
-import com.quietmetrix.dashboard.ui.components.MaxWidthContainer
 import com.quietmetrix.dashboard.ui.components.ModalFooter
 import com.quietmetrix.dashboard.ui.components.ModalFooterAction
 import com.quietmetrix.dashboard.ui.components.ModalFooterEmphasis
 import com.quietmetrix.dashboard.ui.components.ModalShell
 import com.quietmetrix.dashboard.ui.components.Pill
 import com.quietmetrix.dashboard.ui.components.PillVariant
-import com.quietmetrix.dashboard.ui.components.ResponsiveRowOrColumn
-import com.quietmetrix.dashboard.ui.components.contentStateFor
 import com.quietmetrix.dashboard.ui.components.handCursor
 import com.quietmetrix.dashboard.ui.components.responsiveDisplayStyle
 import com.quietmetrix.dashboard.viewmodel.DashboardState
 import com.quietmetrix.dashboard.viewmodel.DashboardViewModel
-import com.quietmetrix.dashboard.viewmodel.DataSection
-import com.quietmetrix.dashboard.viewmodel.isLoading
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.material3.Text as MaterialText
 import com.quietmetrix.dashboard.ui.components.SelectableText as Text
 
 /**
- * The A/B testing "Experiments" tab: list + create/status-change (experiments are
+ * The A/B testing stringResource(Res.string.experiment_manage_experiments) tab: list + create/status-change (experiments are
  * dashboard-authored, unlike funnels — see the plan doc's rationale for why, in short: an
  * operator needs to pause/reweight an experiment without an app release), plus the selected
  * experiment's results. The first-run setup guide ([ExperimentsGuide]) is rendered by
@@ -163,115 +148,7 @@ import com.quietmetrix.dashboard.ui.components.SelectableText as Text
  */
 @Composable
 fun ExperimentsTab(viewModel: DashboardViewModel, state: DashboardState, sizeClass: WindowSizeClass) {
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var pendingAction by remember { mutableStateOf<PendingExperimentAction?>(null) }
-
-    val experiment = currentExperiment(state.experiments, state.selectedExperimentKey)
-    val explainQuestion = experiment?.let { stringResource(Res.string.experiment_explain_question, it.name) }
-    val activeCount = state.experiments.count { it.status in setOf("draft", "active", "paused") }
-
-    MaxWidthContainer(sizeClass = sizeClass, modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            ExperimentsHero(
-                canWrite = state.canWriteExperiments,
-                onHelp = { viewModel.openExperimentsGuide() },
-                onCreate = { showCreateDialog = true },
-            )
-
-            state.sectionErrors[DataSection.Experiments]?.let {
-                InlineErrorNotice(it, onRetry = { viewModel.navigateTo(state.activeDestination) })
-            }
-            state.sectionErrors[DataSection.ExperimentResults]?.let {
-                InlineErrorNotice(it, onRetry = { viewModel.navigateTo(state.activeDestination) })
-            }
-
-            usageLabelArgs(activeCount, state.experimentLimit)?.let { (count, limit) ->
-                Text(
-                    stringResource(Res.string.experiment_usage_line, count, limit),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (state.experimentLimitReached) {
-                DashboardCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            stringResource(Res.string.experiment_limit_reached_message, state.experimentLimit ?: 0),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { viewModel.dismissExperimentLimitReached() }, modifier = Modifier.handCursor()) {
-                            MaterialText(stringResource(Res.string.action_got_it), color = MaterialTheme.colorScheme.onErrorContainer)
-                        }
-                    }
-                }
-            }
-
-            when (contentStateFor(state.isLoading(DataSection.Experiments), state.experiments.isEmpty())) {
-                ContentState.Loading -> {
-                    ResponsiveRowOrColumn(sizeClass) {
-                        KpiSkeleton(Modifier.fillSlot())
-                        KpiSkeleton(Modifier.fillSlot())
-                        KpiSkeleton(Modifier.fillSlot())
-                    }
-                }
-                ContentState.Empty -> {
-                    DashboardCard(modifier = Modifier.fillMaxWidth()) {
-                        EmptyState(Res.drawable.ic_experiment, Res.string.experiment_empty, Modifier.padding(16.dp))
-                    }
-                    if (state.sectionErrors[DataSection.Experiments] == null) SetupInstructionsSection()
-                }
-                ContentState.Data -> {
-                    ExperimentsBody(
-                        state = state,
-                        experiment = experiment,
-                        onSelect = { viewModel.selectExperiment(it) },
-                        onExplain = { viewModel.openAskDrawer(explainQuestion) },
-                        onAction = { action ->
-                            if (experiment != null) {
-                                if (action in setOf(ExperimentAction.Start, ExperimentAction.Resume)) {
-                                    viewModel.changeExperimentStatus(experiment.key, action.targetStatus!!)
-                                } else {
-                                    pendingAction = PendingExperimentAction(experiment, action,
-                                        selectedVariantFor(action, experiment, currentExperimentResults(state, experiment)?.comparison))
-                                }
-                            }
-                        },
-                    )
-                }
-            }
-        }
-    }
-
-    if (showCreateDialog) {
-        ExperimentCreateDialog(
-            onDismiss = { showCreateDialog = false },
-            onSubmit = { request ->
-                viewModel.createExperiment(request)
-                showCreateDialog = false
-            },
-        )
-    }
-
-    pendingAction?.let { pending ->
-        ExperimentActionConfirmation(pending, onDismiss = { pendingAction = null }) {
-            if (pending.action == ExperimentAction.Delete) viewModel.deleteExperiment(pending.experiment.key)
-            else viewModel.changeExperimentStatus(pending.experiment.key, pending.action.targetStatus!!, pending.selectedVariant)
-            pendingAction = null
-        }
-    }
+    ExperimentWorkspace(viewModel, state, sizeClass)
 }
 
 /** Handoff-matched experiment intro: on-demand help eyebrow, highlighted claim, and adjacent CTA. */
@@ -376,7 +253,11 @@ private fun ExperimentDetail(
     sizeClass: WindowSizeClass,
     onAction: (ExperimentAction) -> Unit,
     onExplain: () -> Unit = {},
+    onUpdateMetadata: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
+    var editingMetadata by remember(experiment.key) { mutableStateOf(false) }
+    var description by remember(experiment.key, experiment.description) { mutableStateOf(experiment.description.orEmpty()) }
+    var screen by remember(experiment.key, experiment.screen) { mutableStateOf(experiment.screen.orEmpty()) }
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,9 +272,9 @@ private fun ExperimentDetail(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (experiment.variants.size == 2) {
+        if (experiment.variants.isNotEmpty()) {
             Text(
-                stringResource(Res.string.experiment_variants_split, "${experiment.variants[0].name} ${experiment.variants[0].weight}", "${experiment.variants[1].name} ${experiment.variants[1].weight}"),
+                experiment.variants.joinToString(" · ") { "${it.name} ${it.weight}%" },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -417,8 +298,19 @@ private fun ExperimentDetail(
         }
     }
 
+    if (experiment.description != null) {
+        Text(experiment.description, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
+    }
+    if (state.canWriteExperiments && experiment.status in setOf("draft", "active", "paused")) {
+        TextButton(onClick = { editingMetadata = !editingMetadata }) { MaterialText(stringResource(Res.string.experiment_edit_metadata)) }
+        if (editingMetadata) {
+            OutlinedTextField(description, { description = it }, label = { Text(stringResource(Res.string.experiment_description_label)) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(screen, { screen = it }, label = { Text(stringResource(Res.string.experiment_editor_screen_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextButton(onClick = { onUpdateMetadata(experiment.key, description.trim(), screen.trim()); editingMetadata = false }) { MaterialText(stringResource(Res.string.experiment_metadata_save)) }
+        }
+    }
     ExperimentResultsPanel(state, experiment, sizeClass)
-    CodeSnippetPanel(experiment = experiment, onExplain = onExplain)
+    if (state.expertMode) CodeSnippetPanel(experiment = experiment, onExplain = onExplain)
 }
 
 /** Width of the card-list sidebar when actual body width supports two usable panes. */
@@ -442,6 +334,8 @@ internal fun ExperimentsBody(
     onSelect: (String) -> Unit,
     onAction: (ExperimentAction) -> Unit,
     onExplain: () -> Unit = {},
+    onUpdateMetadata: (String, String, String) -> Unit = { _, _, _ -> },
+    detailHeader: @Composable () -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val split = maxWidth >= CARD_LIST_WIDTH + 16.dp + 600.dp
@@ -452,8 +346,9 @@ internal fun ExperimentsBody(
                     EmptyState(Res.drawable.ic_experiment, Res.string.experiment_none_selected, Modifier.padding(16.dp))
                 }
             } else {
-                Column(modifier = modifier) {
-                    ExperimentDetail(state = state, experiment = experiment, sizeClass = detailSizeClass, onAction = onAction, onExplain = onExplain)
+                Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    detailHeader()
+                    ExperimentDetail(state = state, experiment = experiment, sizeClass = detailSizeClass, onAction = onAction, onExplain = onExplain, onUpdateMetadata = onUpdateMetadata)
                 }
             }
         }
@@ -523,7 +418,7 @@ private fun cardMetaLine(experiment: ExperimentDto): String {
 @Composable
 private fun experimentAllocationLabel(experiment: ExperimentDto): String = when (experiment.mode) {
     "visibility" -> stringResource(Res.string.experiment_visibility_allocation_label, "${if (experiment.status == "shipped") experiment.bPercent ?: 0 else experiment.bPercent ?: 25}%")
-    "variants" -> stringResource(Res.string.experiment_variant_allocation_label, "${if (experiment.status == "shipped") experiment.bPercent ?: 50 else experiment.bPercent ?: 50}%")
+    "variants" -> experiment.variants.joinToString(" · ") { "${it.name} ${it.weight}%" }
     else -> stringResource(Res.string.experiment_traffic_label, "${if (experiment.status == "shipped") 100 else experiment.trafficPercent}%")
 }
 
@@ -607,28 +502,26 @@ private fun ExperimentCard(experiment: ExperimentDto, selected: Boolean, onClick
 }
 
 @Composable
-private fun ExperimentCreateDialog(onDismiss: () -> Unit, onSubmit: (CreateExperimentRequest) -> Unit) {
+private fun ExperimentCreateDialog(source: ExperimentDto? = null, onDismiss: () -> Unit, onSubmit: (CreateExperimentRequest) -> Unit) {
     var step by remember { mutableStateOf(0) }
-    var key by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    var screen by remember { mutableStateOf("") }
-    var variantA by remember { mutableStateOf("a") }
-    var variantB by remember { mutableStateOf("b") }
-    var visibilitySplitText by remember { mutableStateOf("25") }
-    var variantSplitText by remember { mutableStateOf("50") }
-    var countriesText by remember { mutableStateOf("") }
-    var languagesText by remember { mutableStateOf("") }
-    var matchMode by remember { mutableStateOf("all") }
-    var mode by remember { mutableStateOf("visibility") }
-    var goalEvent by remember { mutableStateOf("") }
-    val splitText = if (mode == "visibility") visibilitySplitText else variantSplitText
-    val split = splitText.toIntOrNull() ?: -1
+    var key by remember { mutableStateOf(source?.key?.take(26)?.plus("_copy").orEmpty()) }
+    var name by remember { mutableStateOf(source?.name?.plus(" copy").orEmpty()) }
+    var screen by remember { mutableStateOf(source?.screen.orEmpty()) }
+    var description by remember { mutableStateOf(source?.description.orEmpty()) }
+    var variants by remember { mutableStateOf(source?.variants ?: listOf(VariantDto("a", 50), VariantDto("b", 50))) }
+    var trafficText by remember { mutableStateOf((source?.trafficPercent ?: 100).toString()) }
+    var placement by remember { mutableStateOf(source?.placementKey.orEmpty()) }
+    var countriesText by remember { mutableStateOf(source?.countries?.joinToString().orEmpty()) }
+    var languagesText by remember { mutableStateOf(source?.languages?.joinToString().orEmpty()) }
+    var matchMode by remember { mutableStateOf(source?.matchMode ?: "all") }
+    var mode by remember { mutableStateOf(source?.mode?.takeIf { it != "legacy" } ?: "variants") }
+    var goalEvent by remember { mutableStateOf(source?.goalEvent.orEmpty()) }
     val countryParse = parseCountryList(countriesText)
     val languageCodes = languagesText.split(',', ' ', '\n', '\t').map { it.trim().substringBefore('-').lowercase() }.filter { it.isNotEmpty() }.distinct().sorted()
     val languageValid = languageCodes.all { it.matches(Regex("^[a-z]{2,3}$")) }
     val goalValid = goalEvent.isBlank() || goalEvent.trim().matches(Regex("^[A-Za-z][A-Za-z0-9_.-]{0,63}$"))
-    val valid = isValidExperimentKey(key) && name.isNotBlank() && isValidVariantName(variantA) && isValidVariantName(variantB) &&
-        variantA != variantB && split in 0..100 && countryParse.invalidTokens.isEmpty() && languageValid && goalValid
+    val valid = isValidExperimentKey(key) && name.isNotBlank() && validVariantAllocation(variants) &&
+        countryParse.invalidTokens.isEmpty() && languageValid && goalValid && trafficText.toIntOrNull() in 1..100
     val basicsValid = key.isNotBlank() && name.isNotBlank()
 
     ModalShell(
@@ -645,12 +538,14 @@ private fun ExperimentCreateDialog(onDismiss: () -> Unit, onSubmit: (CreateExper
                         if ((step == 0 && !basicsValid) || (step > 0 && !valid)) return@ModalFooterAction
                         if (step < 2) step++ else onSubmit(CreateExperimentRequest(
                             key = key.trim(), name = name.trim(), screen = screen.trim().takeIf { it.isNotEmpty() },
-                            trafficPercent = null,
+                            description = description.trim().takeIf { it.isNotEmpty() },
+                            trafficPercent = trafficText.toInt(),
+                            iconKey = source?.iconKey,
                             mode = mode,
-                            bPercent = split,
-                            variants = listOf(VariantDto(variantA.trim(), 100 - split), VariantDto(variantB.trim(), split)),
+                            bPercent = if (variants.size == 2) variants[1].weight else null,
+                            variants = variants,
                             countries = countryParse.normalized.takeIf { it.isNotEmpty() },
-                            placementKey = screen.trim().takeIf { it.isNotEmpty() } ?: key.trim(),
+                            placementKey = placement.trim().takeIf { it.isNotEmpty() } ?: screen.trim().takeIf { it.isNotEmpty() } ?: key.trim(),
                             languages = languageCodes.takeIf { it.isNotEmpty() },
                             matchMode = matchMode,
                             goalEvent = goalEvent.trim().takeIf { it.isNotEmpty() },
@@ -667,24 +562,18 @@ private fun ExperimentCreateDialog(onDismiss: () -> Unit, onSubmit: (CreateExper
                     OutlinedTextField(key, { key = it }, label = { Text(stringResource(Res.string.experiment_editor_key_label)) }, placeholder = { Text(stringResource(Res.string.experiment_editor_key_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(name, { name = it }, label = { Text(stringResource(Res.string.experiment_editor_name_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(screen, { screen = it }, label = { Text(stringResource(Res.string.experiment_editor_screen_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(description, { description = it }, label = { Text(stringResource(Res.string.experiment_description_label)) }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(placement, { placement = it }, label = { Text(stringResource(Res.string.experiment_manage_placement)) }, modifier = Modifier.fillMaxWidth())
                     Text(stringResource(Res.string.experiment_mode_label), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("visibility", "variants").forEach { option ->
-                            FilterChip(selected = mode == option, onClick = { mode = option }, label = { MaterialText(stringResource(if (option == "visibility") Res.string.experiment_mode_visibility else Res.string.experiment_mode_variants)) }, modifier = Modifier.handCursor())
+                            FilterChip(selected = mode == option, onClick = { mode = option; if (option == "visibility" && variants.size > 2) variants = listOf(VariantDto("a", 50), VariantDto("b", 50)) }, label = { MaterialText(stringResource(if (option == "visibility") Res.string.experiment_mode_visibility else Res.string.experiment_mode_variants)) }, modifier = Modifier.handCursor())
                         }
                     }
                 }
                 1 -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(variantA, { variantA = it }, label = { Text(stringResource(Res.string.experiment_editor_variant_a_label)) }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(variantB, { variantB = it }, label = { Text(stringResource(Res.string.experiment_editor_variant_b_label)) }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(splitText, { value ->
-                            val normalized = value.filter(Char::isDigit).take(3)
-                            if (mode == "visibility") visibilitySplitText = normalized else variantSplitText = normalized
-                        }, label = { Text(stringResource(Res.string.experiment_b_percent_label)) }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
+                    VariantAllocationEditor(variants, { variants = it }, allowCount = mode != "visibility")
+                    OutlinedTextField(trafficText, { trafficText = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(Res.string.experiment_manage_traffic)) }, isError = trafficText.toIntOrNull() !in 1..100)
                     OutlinedTextField(countriesText, { countriesText = it }, label = { Text(stringResource(Res.string.experiment_editor_countries_label)) }, placeholder = { Text(stringResource(Res.string.experiment_editor_countries_hint)) }, isError = countryParse.invalidTokens.isNotEmpty(), singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (countryParse.invalidTokens.isNotEmpty()) Text(stringResource(Res.string.experiment_editor_countries_invalid), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                     OutlinedTextField(languagesText, { languagesText = it }, label = { Text(stringResource(Res.string.experiment_languages_label)) }, placeholder = { Text(stringResource(Res.string.experiment_languages_hint)) }, isError = !languageValid, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -698,7 +587,7 @@ private fun ExperimentCreateDialog(onDismiss: () -> Unit, onSubmit: (CreateExper
                     Text(stringResource(Res.string.experiment_audience_help), style = MaterialTheme.typography.bodySmall)
                 }
                 else -> {
-                    Text(stringResource(Res.string.experiment_review_allocation, split, 100 - split), style = MaterialTheme.typography.bodyLarge)
+                    Text(variants.joinToString(" · ") { "${it.name}: ${it.weight}%" }, style = MaterialTheme.typography.bodyLarge)
                     val everyoneLabel = stringResource(Res.string.experiment_audience_everyone)
                     val audienceDescription = buildList {
                         if (countryParse.normalized.isNotEmpty()) add(countryParse.normalized.joinToString())
