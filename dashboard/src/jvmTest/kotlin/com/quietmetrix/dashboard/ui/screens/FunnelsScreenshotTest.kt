@@ -12,8 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -115,6 +117,34 @@ class FunnelsScreenshotTest {
     }
 
     // ---- Switcher pill row ----
+
+    @Test
+    fun overflowControlsReachAndSelectLastFunnel() = runComposeUiTest {
+        var selected = ""
+        setContent {
+            QuietMetrixTheme(ThemeMode.Dark) {
+                FunnelSwitcherRow(
+                    funnels = (1..8).map { funnel("$it", "Funnel $it") },
+                    currentKey = "1",
+                    onSelect = { selected = it },
+                    modifier = Modifier.width(300.dp),
+                )
+            }
+        }
+        repeat(8) {
+            val node = onNodeWithContentDescription("Scroll funnels right")
+            if (selected.isEmpty()) {
+                try { onNodeWithText("Funnel 8").assertIsDisplayed().performClick() } catch (_: AssertionError) { node.performClick() }
+            }
+        }
+        assertEquals("8", selected)
+        onNodeWithContentDescription("Scroll funnels left").performClick()
+        repeat(8) {
+            try { onNodeWithText("Funnel 1").assertIsDisplayed(); return@runComposeUiTest }
+            catch (_: AssertionError) { onNodeWithContentDescription("Scroll funnels left").performClick() }
+        }
+        onNodeWithText("Funnel 1").assertIsDisplayed()
+    }
 
     @Suppress("DEPRECATION")
     @Test

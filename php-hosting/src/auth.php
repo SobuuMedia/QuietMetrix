@@ -171,7 +171,7 @@ function sessionCanManageAnalytics(array $session): bool {
     return in_array($session['role'] ?? '', ['admin', 'developer'], true);
 }
 
-/** Create/edit only: existing project ACLs remain in force; PATs never gain a global admin role. */
+/** Analytics management: existing project ACLs remain in force; PATs never gain a global admin role. */
 function requireAnalyticsManagementAccess(string $projectId): array {
     $session = requireSessionOrToken();
     if (!sessionCanManageAnalytics($session)) {

@@ -83,6 +83,19 @@ data class RegisterFunnelsResponse(
 )
 
 @Serializable
+ data class ManagedManifestRequest(val namespace: String, val revision: Long, val funnels: List<CreateFunnelRequest>)
+@Serializable
+ data class ManifestStatusEntry(val namespace: String, val revision: Long, @SerialName("updated_at") val updatedAt: String)
+@Serializable
+ data class FunnelHistoryEntry(val revision: Int, val steps: List<FunnelStepDefinition>, @SerialName("window_seconds") val windowSeconds: Long, @SerialName("count_mode") val countMode: String, @SerialName("identity_scope") val identityScope: String, @SerialName("correlation_property") val correlationProperty: String?, @SerialName("created_at") val createdAt: String)
+@Serializable
+ data class ManagedFunnelStatus(val definition: FunnelResponse, @SerialName("archived_at") val archivedAt: String?, val history: List<FunnelHistoryEntry>)
+@Serializable
+ data class FunnelManifestStatus(val manifests: List<ManifestStatusEntry>, val funnels: List<ManagedFunnelStatus>)
+@Serializable
+ data class ManagedManifestResult(val registered: List<String> = emptyList(), @SerialName("skipped_locked") val skippedLocked: List<String> = emptyList(), val rejected: Map<String, String> = emptyMap(), @SerialName("ignored_stale_manifest") val stale: Boolean = false, @SerialName("accepted_revision") val acceptedRevision: Long? = null)
+
+@Serializable
 data class FunnelSummaryDto(
     @SerialName("funnel_key") val funnelKey: String,
     val name: String,
@@ -101,11 +114,12 @@ data class FunnelRangeDto(val from: String, val to: String)
 data class FunnelStepResultDto(
     val key: String,
     val name: String? = null,
-    val count: Int,
-    @SerialName("conversion_from_entry") val conversionFromEntry: Double,
-    @SerialName("conversion_from_previous") val conversionFromPrevious: Double,
-    val dropped: Int,
-    @SerialName("drop_rate") val dropRate: Double,
+    val count: Int?,
+    @SerialName("count_state") val countState: String = if (count == null) "unavailable" else "reported",
+    @SerialName("conversion_from_entry") val conversionFromEntry: Double?,
+    @SerialName("conversion_from_previous") val conversionFromPrevious: Double?,
+    val dropped: Int?,
+    @SerialName("drop_rate") val dropRate: Double?,
     @SerialName("median_ms_from_previous") val medianMsFromPrevious: Long? = null,
     @SerialName("p90_ms_from_previous") val p90MsFromPrevious: Long? = null,
 )
@@ -137,11 +151,12 @@ data class FunnelResultsResponse(
     val funnel: FunnelSummaryDto,
     val range: FunnelRangeDto,
     @SerialName("counted_by") val countedBy: String,
-    val entered: Int,
-    val converted: Int,
-    @SerialName("overall_conversion") val overallConversion: Double,
+    val entered: Int?,
+    val converted: Int?,
+    @SerialName("overall_conversion") val overallConversion: Double?,
     @SerialName("median_total_ms") val medianTotalMs: Long? = null,
     val steps: List<FunnelStepResultDto>,
+    val state: String = if (entered == null || converted == null || overallConversion == null || steps.any { it.count == null }) "unavailable" else "reported",
     val breakdown: FunnelBreakdownDto? = null,
     val trend: List<FunnelTrendPointDto>? = null,
     val truncated: Boolean,

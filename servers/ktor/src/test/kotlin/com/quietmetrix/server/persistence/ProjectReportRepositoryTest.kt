@@ -82,6 +82,18 @@ class ProjectReportRepositoryTest {
         val report = repo.read(projectId, "7d", today, "all")
         assertEquals(100L, report.overview.getValue("events").value)
         assertEquals("reported", report.overview.getValue("events").state)
+        transaction(db) {
+            CounterCellsV2.insert {
+                it[CounterCellsV2.projectId] = projectId; it[CounterCellsV2.day] = today
+                it[CounterCellsV2.hour] = (-1).toShort(); it[CounterCellsV2.metric] = "event_v2"
+                it[CounterCellsV2.platform] = "android"; it[CounterCellsV2.appVersion] = ""; it[CounterCellsV2.country] = ""
+                it[CounterCellsV2.dimsHash] = "c".repeat(64); it[CounterCellsV2.dims] = """{"name":"rare_action"}"""
+                it[CounterCellsV2.n] = 1; it[CounterCellsV2.contributors] = 1
+            }
+        }
+        val incomplete = repo.read(projectId, "7d", today, "all").overview.getValue("events")
+        assertEquals("suppressed", incomplete.state)
+        assertEquals(null, incomplete.value)
     }
 
     @Test fun `people reads exact seven day window and ignores daily people values`() {

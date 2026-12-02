@@ -35,7 +35,7 @@ foreach (['today','7d','30d','90d'] as $range) foreach (['false','true'] as $com
     $report=readProjectReportV2('1',['range'=>$range,'anchor'=>$anchor,'compare'=>$compare]);
     batchCheck($db->reads === 3, "$range compare=$compare must use three reads; got {$db->reads}");
     batchCheck($report['overview']['people']['value'] === 5, 'exact People window retained');
-    if ($range === '7d') batchCheck($report['overview']['events']['value'] === 490, 'a group with four exact witnesses remains suppressed');
+    if ($range === '7d') batchCheck($report['overview']['events']['value'] === null && $report['overview']['events']['state'] === 'suppressed', 'a total with a hidden group is suppressed instead of presented as complete');
     $db->reads=0;
     $other=readProjectReportV2('2',['range'=>$range,'anchor'=>$anchor,'compare'=>$compare]);
     batchCheck($other['overview']['people']['state']==='insufficient_data', 'no cross-project cached results');

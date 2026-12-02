@@ -51,7 +51,8 @@ class McpServerTest {
                 "quietmetrix_list_funnels", "quietmetrix_get_funnel_results",
                 "quietmetrix_list_experiments", "quietmetrix_create_experiment", "quietmetrix_update_experiment",
                 "quietmetrix_get_experiment_results",
-                "quietmetrix_create_funnel", "quietmetrix_update_funnel",
+                "quietmetrix_create_funnel", "quietmetrix_update_funnel", "quietmetrix_delete_funnel",
+                "quietmetrix_get_funnel_manifest_status", "quietmetrix_register_funnel_manifest",
             ),
             names.toSet(),
         )

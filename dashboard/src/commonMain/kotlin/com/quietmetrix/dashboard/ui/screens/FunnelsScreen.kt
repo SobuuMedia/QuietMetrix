@@ -33,9 +33,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -66,6 +68,7 @@ import com.quietmetrix.dashboard.resources.funnel_definition_meta
 import com.quietmetrix.dashboard.resources.funnel_delete
 import com.quietmetrix.dashboard.resources.funnel_delete_confirm_body
 import com.quietmetrix.dashboard.resources.funnel_delete_confirm_title
+import com.quietmetrix.dashboard.resources.funnel_delete_sdk_confirm_body
 import com.quietmetrix.dashboard.resources.funnel_dropoff_message
 import com.quietmetrix.dashboard.resources.funnel_dropoff_why
 import com.quietmetrix.dashboard.resources.funnel_edit
@@ -84,7 +87,10 @@ import com.quietmetrix.dashboard.resources.funnel_new_action
 import com.quietmetrix.dashboard.resources.funnel_no_entrants
 import com.quietmetrix.dashboard.resources.funnel_none_selected
 import com.quietmetrix.dashboard.resources.funnel_revision
+import com.quietmetrix.dashboard.resources.funnel_scroll_left
+import com.quietmetrix.dashboard.resources.funnel_scroll_right
 import com.quietmetrix.dashboard.resources.funnel_view_definition
+import com.quietmetrix.dashboard.resources.ic_arrow_right
 import com.quietmetrix.dashboard.resources.ic_check
 import com.quietmetrix.dashboard.resources.ic_copy
 import com.quietmetrix.dashboard.resources.ic_funnel
@@ -116,6 +122,7 @@ import com.quietmetrix.dashboard.viewmodel.DashboardViewModel
 import com.quietmetrix.dashboard.viewmodel.DataSection
 import com.quietmetrix.dashboard.viewmodel.isLoading
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.material3.Text as MaterialText
@@ -170,10 +177,15 @@ fun FunnelsTab(viewModel: DashboardViewModel, state: DashboardState, sizeClass: 
                                 variant = if ((state.selectedFunnelRevision ?: funnel.revision) == revision) PillVariant.Lime else PillVariant.Neutral,
                                 onClick = { viewModel.selectFunnelRevision(revision) },
                             )
+                        }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { viewingFunnel = funnelForResults(funnel, state.funnelResults) }) { MaterialText(stringResource(Res.string.funnel_view_definition)) }
-                            if (state.canWriteExperiments && funnel.source == "dashboard") TextButton(onClick = {
+                            if (state.canWriteExperiments) TextButton(onClick = {
                                 viewModel.clearFunnelSaveError(); editingFunnel = funnel
                             }) { MaterialText(stringResource(Res.string.funnel_edit)) }
+                            if (state.canWriteExperiments) TextButton(onClick = { pendingDelete = funnel }) {
+                                MaterialText(stringResource(Res.string.funnel_delete), color = MaterialTheme.colorScheme.error)
+                            }
                         }
                         Text(stringResource(Res.string.funnel_definition_meta, funnel.source, funnel.countMode, funnel.identityScope), style = MaterialTheme.typography.bodySmall)
                         FunnelDetail(
@@ -182,7 +194,6 @@ fun FunnelsTab(viewModel: DashboardViewModel, state: DashboardState, sizeClass: 
                             funnel = funnelForResults(funnel, state.funnelResults),
                             sizeClass = sizeClass,
                             onSelectFunnel = { viewModel.selectFunnel(it) },
-                            onDelete = { pendingDelete = funnel },
                             onNewFunnel = { viewModel.clearFunnelSaveError(); newFunnelDialogOpen = true },
                             canWrite = state.canWriteExperiments,
                             expertOn = expertOn,
@@ -200,7 +211,7 @@ fun FunnelsTab(viewModel: DashboardViewModel, state: DashboardState, sizeClass: 
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(Res.string.funnel_delete_confirm_title)) },
-            text = { Text(stringResource(Res.string.funnel_delete_confirm_body, f.name)) },
+            text = { Text(stringResource(if (f.source == "sdk") Res.string.funnel_delete_sdk_confirm_body else Res.string.funnel_delete_confirm_body, f.name)) },
             confirmButton = {
                 TextButton(
                     onClick = { viewModel.deleteFunnel(f.funnelKey); pendingDelete = null },
@@ -267,7 +278,6 @@ private fun FunnelDetail(
     funnel: FunnelDto,
     sizeClass: WindowSizeClass,
     onSelectFunnel: (String) -> Unit,
-    onDelete: () -> Unit,
     onNewFunnel: () -> Unit,
     canWrite: Boolean,
     expertOn: Boolean,
@@ -290,12 +300,10 @@ private fun FunnelDetail(
             variant = if (expertOn) PillVariant.Lime else PillVariant.Neutral,
             onClick = onExpertToggle,
         )
-        TextButton(onClick = onDelete, enabled = !state.isReadOnly, modifier = Modifier.handCursor()) {
-            MaterialText(stringResource(Res.string.funnel_delete), color = MaterialTheme.colorScheme.error)
-        }
     }
 
     val results = state.funnelResults
+    val previousResults = state.comparison.funnel?.takeIf { funnelHasReportableSteps(it) }
     FunnelStatCardsRow(results, sizeClass, state.isLoading(DataSection.FunnelResults), onDrillDown, compare = state.compare, previous = state.comparison.funnel)
 
     if (results != null) {
@@ -307,22 +315,22 @@ private fun FunnelDetail(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                if (results.entered == 0) {
+                if (!funnelHasReportableSteps(results)) {
                     Text(stringResource(Res.string.funnel_no_entrants), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     // The tapering overview chart (Task 27) above the Task 28 per-step list below
                     // it — see FunnelStepList's KDoc for why these are two distinct, complementary
                     // visualizations rather than one replacing the other.
-                    FunnelChartCanvas(results.steps.map { FunnelStepData(it.name ?: it.key, it.count) },
-                        previousCounts = if (state.compare) state.comparison.funnel?.steps?.map { it.count }.orEmpty() else emptyList(),
+                    FunnelChartCanvas(results.steps.mapNotNull { step -> step.count?.let { FunnelStepData(step.name ?: step.key, it) } },
+                        previousCounts = if (state.compare) previousResults?.steps?.mapNotNull { it.count }.orEmpty() else emptyList(),
                         onStepClick = { index -> onDrillDown(results.steps[index].key) })
                     Spacer(Modifier.height(16.dp))
-                    FunnelStepList(results.steps, onAskWhy = onAskWhy, onDrillDown = onDrillDown, compare = state.compare, previousSteps = state.comparison.funnel?.steps.orEmpty())
+                    FunnelStepList(results.steps, onAskWhy = onAskWhy, onDrillDown = onDrillDown, compare = state.compare, previousSteps = previousResults?.steps.orEmpty())
                 }
             }
         }
 
-        if (expertOn && results.steps.isNotEmpty()) {
+        if (expertOn && funnelHasReportableSteps(results) && results.steps.isNotEmpty()) {
             DashboardCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -335,7 +343,7 @@ private fun FunnelDetail(
                     }
                     Spacer(Modifier.height(8.dp))
                     DataTable(
-                        columns = funnelStepColumns(results.entered, results.steps.firstOrNull()?.key),
+                        columns = funnelStepColumns(results.entered ?: 0, results.steps.firstOrNull()?.key),
                         rows = results.steps,
                         sizeClass = sizeClass,
                         modifier = Modifier.fillMaxWidth().height((results.steps.size * 56 + 56).dp),
@@ -446,8 +454,8 @@ private fun FunnelStepRow(index: Int, step: FunnelStepResultDto, modifier: Modif
             }
         }
         FunnelStepBar(
-            fraction = step.conversionFromEntry.toFloat(),
-            label = "${formatCount(step.count.toLong())} (${formatPercent(step.conversionFromEntry)})",
+            fraction = step.conversionFromEntry?.toFloat() ?: 0f,
+            label = "${step.count?.toLong()?.let(::formatCount) ?: "—"} (${step.conversionFromEntry?.let(::formatPercent) ?: "—"})",
             modifier = Modifier.weight(1f),
         )
     }
@@ -510,7 +518,7 @@ private fun FunnelDropoffCallout(step: FunnelStepResultDto, modifier: Modifier =
     ) {
         EmojiVector("😢", Modifier.size(18.dp))
         Text(
-            stringResource(Res.string.funnel_dropoff_message, formatCount(step.dropped.toLong()), formatPercent(step.dropRate)),
+            stringResource(Res.string.funnel_dropoff_message, step.dropped?.toLong()?.let(::formatCount) ?: "—", step.dropRate?.let(::formatPercent) ?: "—"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -532,13 +540,13 @@ private fun FunnelDropoffCallout(step: FunnelStepResultDto, modifier: Modifier =
 @Composable
 private fun funnelStepColumns(entered: Int, firstStepKey: String?): List<TableColumn<FunnelStepResultDto>> = listOf(
     TableColumn(stringResource(Res.string.col_step), 1.4f, { Text(it.name ?: it.key) }),
-    TableColumn(stringResource(Res.string.col_count), 0.8f, { Text(formatCount(it.count.toLong())) }),
+    TableColumn(stringResource(Res.string.col_count), 0.8f, { Text(it.count?.toLong()?.let(::formatCount) ?: "—") }),
     TableColumn(
         stringResource(Res.string.col_conversion_from_entry), 1.2f,
         { step ->
-            val interval = wilsonInterval(step.count.toLong(), entered.toLong())
+            val interval = step.count?.let { wilsonInterval(it.toLong(), entered.toLong()) }
             Column {
-                Text(formatPercent(step.conversionFromEntry), style = MaterialTheme.typography.bodyMedium)
+                Text(step.conversionFromEntry?.let(::formatPercent) ?: "—", style = MaterialTheme.typography.bodyMedium)
                 if (interval != null) {
                     Text(
                         formatWilsonRange(interval),
@@ -553,11 +561,11 @@ private fun funnelStepColumns(entered: Int, firstStepKey: String?): List<TableCo
     TableColumn(
         stringResource(Res.string.col_conversion_from_previous), 1f,
         { step ->
-            Text(if (step.key == firstStepKey) stringResource(Res.string.value_none) else formatPercent(step.conversionFromPrevious))
+            Text(if (step.key == firstStepKey) stringResource(Res.string.value_none) else step.conversionFromPrevious?.let(::formatPercent) ?: "—")
         },
         hideOnCompact = true,
     ),
-    TableColumn(stringResource(Res.string.col_dropped), 0.8f, { Text(formatCount(it.dropped.toLong())) }),
+    TableColumn(stringResource(Res.string.col_dropped), 0.8f, { Text(it.dropped?.toLong()?.let(::formatCount) ?: "—") }),
 )
 
 // ---------------------------------------------------------------------------
@@ -658,17 +666,34 @@ internal fun FunnelSwitcherRow(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        funnels.forEach { f ->
-            Pill(
-                text = f.name,
-                variant = if (f.funnelKey == currentKey) PillVariant.Lime else PillVariant.Neutral,
-                onClick = { onSelect(f.funnelKey) },
-            )
+        if (scrollState.maxValue > 0) {
+            IconButton(onClick = { scope.launch { scrollState.animateScrollTo((scrollState.value - scrollState.viewportSize).coerceAtLeast(0)) } }, enabled = scrollState.value > 0) {
+                Icon(painterResource(Res.drawable.ic_arrow_right), stringResource(Res.string.funnel_scroll_left), modifier = Modifier.size(18.dp).rotate(180f))
+            }
+        }
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(scrollState),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            funnels.forEach { f ->
+                Pill(
+                    text = f.name,
+                    variant = if (f.funnelKey == currentKey) PillVariant.Lime else PillVariant.Neutral,
+                    onClick = { onSelect(f.funnelKey) },
+                )
+            }
+        }
+        if (scrollState.maxValue > 0) {
+            IconButton(onClick = { scope.launch { scrollState.animateScrollTo((scrollState.value + scrollState.viewportSize).coerceAtMost(scrollState.maxValue)) } }, enabled = scrollState.value < scrollState.maxValue) {
+                Icon(painterResource(Res.drawable.ic_arrow_right), stringResource(Res.string.funnel_scroll_right), modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -712,6 +737,9 @@ internal data class FunnelStepDraft(
  */
 @Composable
 internal fun FunnelStatCardsRow(results: FunnelResultsResponse?, sizeClass: WindowSizeClass, loading: Boolean, onDrillDown: (String) -> Unit = {}, compare: Boolean = false, previous: FunnelResultsResponse? = null) {
+    // A zero entry count can also mean that all cells were hidden by the privacy threshold.
+    val reportable = results?.takeIf { funnelHasReportableSteps(it) }
+    val previousReportable = previous?.takeIf { funnelHasReportableSteps(it) }
     ResponsiveRowOrColumn(sizeClass) {
         when (contentStateFor(loading, results == null)) {
             ContentState.Loading -> {
@@ -722,27 +750,27 @@ internal fun FunnelStatCardsRow(results: FunnelResultsResponse?, sizeClass: Wind
             else -> {
                 KpiCard(
                     stringResource(Res.string.funnel_kpi_started),
-                    results?.entered?.toLong()?.let(::formatCount) ?: stringResource(Res.string.value_none),
+                    results?.entered?.takeIf { it > 0 }?.toLong()?.let(::formatCount) ?: stringResource(Res.string.value_none),
                     Modifier.fillSlot(),
                     onClick = { onDrillDown("started") },
-                    compareNote = if (compare) comparisonNoteText(previous?.entered?.toLong()?.let(::formatCount)) else null,
+                    compareNote = if (compare) comparisonNoteText(previous?.entered?.takeIf { it > 0 }?.toLong()?.let(::formatCount)) else null,
                 )
                 KpiCard(
                     stringResource(Res.string.funnel_kpi_completed),
-                    results?.converted?.toLong()?.let(::formatCount) ?: stringResource(Res.string.value_none),
+                    results?.converted?.takeIf { it > 0 }?.toLong()?.let(::formatCount) ?: stringResource(Res.string.value_none),
                     Modifier.fillSlot(),
                     onClick = { onDrillDown("completed") },
-                    compareNote = if (compare) comparisonNoteText(previous?.converted?.toLong()?.let(::formatCount)) else null,
+                    compareNote = if (compare) comparisonNoteText(previous?.converted?.takeIf { it > 0 }?.toLong()?.let(::formatCount)) else null,
                 )
-                val overallInterval = results?.let { wilsonInterval(it.converted.toLong(), it.entered.toLong()) }
+                val overallInterval = reportable?.let { r -> r.converted?.let { c -> r.entered?.let { e -> wilsonInterval(c.toLong(), e.toLong()) } } }
                 KpiCard(
                     stringResource(Res.string.funnel_kpi_success_rate),
-                    results?.overallConversion?.let(::formatPercent) ?: stringResource(Res.string.value_none),
+                    reportable?.overallConversion?.let(::formatPercent) ?: stringResource(Res.string.value_none),
                     Modifier.fillSlot(),
                     sub = overallInterval?.let { formatWilsonRange(it) },
                     highlighted = true,
                     onClick = { onDrillDown("rate") },
-                    compareNote = if (compare) comparisonNoteText(previous?.overallConversion?.let(::formatPercent)) else null,
+                    compareNote = if (compare) comparisonNoteText(previousReportable?.overallConversion?.let(::formatPercent)) else null,
                 )
             }
         }

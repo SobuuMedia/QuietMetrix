@@ -23,19 +23,17 @@ data class FunnelStepCell(val step: Int, val n: Long)
  * `counters` table's `day` column is already there; `readCells` just collapses it today), the
  * others are gone for good under aggregate-only ingest.
  *
- * Revision note: cells are not filtered by the funnel manifest's `rev` dim here — funnels
- * currently have no per-row stored revision to filter against server-side, so a funnel
- * redefinition (different step count) blends old and new depth counts under the same step
- * index. Acceptable for now; flagged rather than silently wrong.
+ * The caller filters cells by funnel key and revision before analysis. An absent cell is
+ * unavailable: it may have no contributions or be hidden by the privacy threshold.
  */
 object FunnelCounterAnalyzer {
 
     fun analyze(steps: List<FunnelStepDefinition>, cells: List<FunnelStepCell>, countMode: String = "actor"): FunnelResults {
         if (steps.isEmpty()) {
             return FunnelResults(
-                entered = 0,
-                converted = 0,
-                overallConversion = 0.0,
+                entered = null,
+                converted = null,
+                overallConversion = null,
                 medianTotalMs = null,
                 steps = emptyList(),
                 breakdown = null,
@@ -44,10 +42,10 @@ object FunnelCounterAnalyzer {
             )
         }
 
-        val counts = IntArray(steps.size)
+        val counts = arrayOfNulls<Int>(steps.size)
         for (cell in cells) {
             val index = cell.step - 1
-            if (index in steps.indices) counts[index] += cell.n.toInt()
+            if (index in steps.indices) counts[index] = (counts[index] ?: 0) + cell.n.toInt()
         }
 
         val entered = counts[0]
@@ -55,6 +53,7 @@ object FunnelCounterAnalyzer {
         val stepResults = steps.mapIndexed { i, step ->
             val count = counts[i]
             val previousCount = if (i == 0) entered else counts[i - 1]
+            val dropped = if (count != null && previousCount != null) previousCount - count else null
             FunnelStepResult(
                 key = step.key,
                 name = step.name,
@@ -62,9 +61,9 @@ object FunnelCounterAnalyzer {
                 conversionFromEntry = safeDiv(count, entered),
                 // The entry step has no previous step; 0 is deliberate so clients do not
                 // display a misleading "100% from previous" on an empty funnel.
-                conversionFromPrevious = if (i == 0) 0.0 else safeDiv(count, previousCount),
-                dropped = previousCount - count,
-                dropRate = if (i == 0) 0.0 else safeDiv(previousCount - count, previousCount),
+                conversionFromPrevious = if (i == 0 && count != null) 0.0 else safeDiv(count, previousCount),
+                dropped = dropped,
+                dropRate = if (i == 0 && count != null) 0.0 else safeDiv(dropped, previousCount),
                 medianMsFromPrevious = null,
                 p90MsFromPrevious = null,
             )
@@ -84,6 +83,6 @@ object FunnelCounterAnalyzer {
 
     private fun countedBy(countMode: String): String = if (countMode == "attempt") "install attempt" else "install"
 
-    private fun safeDiv(numerator: Int, denominator: Int): Double =
-        if (denominator == 0) 0.0 else numerator.toDouble() / denominator.toDouble()
+    private fun safeDiv(numerator: Int?, denominator: Int?): Double? =
+        if (numerator == null || denominator == null || denominator <= 0) null else numerator.toDouble() / denominator.toDouble()
 }

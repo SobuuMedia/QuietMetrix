@@ -4,6 +4,7 @@ import com.quietmetrix.dashboard.api.FunnelDto
 import com.quietmetrix.dashboard.api.FunnelResultsResponse
 import com.quietmetrix.dashboard.api.FunnelStepResultDto
 import com.quietmetrix.dashboard.api.FunnelSummaryDto
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -83,6 +84,25 @@ class FunnelsLogicTest {
     @Test
     fun headlineOutOfTenIsNullWithZeroEntrants() {
         assertNull(funnelHeadlineOutOfTen(results(entered = 0, converted = 0, overallConversion = 0.0)))
+    }
+
+    @Test
+    fun hiddenStepDoesNotBecomeAZeroConversion() {
+        val incomplete = results(entered = 6, converted = 0, overallConversion = 0.0).copy(
+            steps = listOf(FunnelStepResultDto(key = "start", count = 6), FunnelStepResultDto(key = "end", count = 0)),
+        )
+        assertFalse(funnelHasReportableSteps(incomplete))
+        assertNull(funnelHeadlineOutOfTen(incomplete))
+    }
+
+    @Test
+    fun apiNullCountsRemainUnavailable() {
+        val parsed = Json { ignoreUnknownKeys = true }.decodeFromString<FunnelResultsResponse>(
+            """{"funnel":{"funnel_key":"f","name":"f"},"entered":6,"converted":null,"overall_conversion":null,"state":"unavailable","steps":[{"key":"start","count":6},{"key":"end","count":null,"count_state":"unavailable"}]}""",
+        )
+        assertNull(parsed.converted)
+        assertNull(parsed.steps[1].count)
+        assertNull(funnelHeadlineOutOfTen(parsed))
     }
 
     @Test

@@ -69,6 +69,7 @@ import com.quietmetrix.dashboard.resources.funnel_properties_help
 import com.quietmetrix.dashboard.resources.funnel_revision_warning
 import com.quietmetrix.dashboard.resources.funnel_save
 import com.quietmetrix.dashboard.resources.funnel_saving
+import com.quietmetrix.dashboard.resources.funnel_sdk_edit_note
 import com.quietmetrix.dashboard.resources.funnel_session
 import com.quietmetrix.dashboard.resources.funnel_view_definition
 import com.quietmetrix.dashboard.resources.funnel_window
@@ -130,6 +131,7 @@ internal fun NewFunnelBuilderDialog(
         Column(Modifier.fillMaxWidth().heightIn(max=bodyHeight).verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(10.dp)) {
             error?.let { InlineErrorNotice(it) }
             Text(stringResource(Res.string.funnel_builder_intro))
+            if (initial?.source == "sdk" && !readOnly) Text(stringResource(Res.string.funnel_sdk_edit_note))
             if (initial != null && !readOnly) Text(stringResource(Res.string.funnel_revision_warning, initial.revision, initial.revision + 1))
             OutlinedTextField(key, { key=it.lowercase() }, label={ Text(stringResource(Res.string.funnel_builder_key)) }, enabled=initial==null && !saving && !readOnly, singleLine=true, modifier=Modifier.fillMaxWidth())
             OutlinedTextField(name, { name=it.take(80) }, label={ Text(stringResource(Res.string.funnel_builder_name)) }, enabled=!saving && !readOnly, singleLine=true, modifier=Modifier.fillMaxWidth())

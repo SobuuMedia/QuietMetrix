@@ -1,8 +1,10 @@
 package com.quietmetrix.server.funnels
 
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * [FunnelCounterAnalyzer] is the counter-based replacement for [FunnelAnalyzer]: instead of
@@ -56,13 +58,22 @@ class FunnelCounterAnalyzerTest {
     }
 
     @Test
-    fun `a step with no cell at all reached counts as zero`() {
+    fun `a missing cell is unavailable and never implies zero conversion`() {
         val result = FunnelCounterAnalyzer.analyze(
             steps = steps(3),
             cells = listOf(FunnelStepCell(1, 10)), // nobody (past k-anon) reached step 2 or 3
         )
-        assertEquals(listOf(10, 0, 0), result.steps.map { it.count })
-        assertEquals(0.0, result.overallConversion)
+        assertEquals(listOf(10, null, null), result.steps.map { it.count })
+        assertNull(result.overallConversion)
+        assertNull(result.steps[1].dropped)
+        val missing = result.steps[1]
+        val wire = Json { encodeDefaults = true }.encodeToString(FunnelStepResultDto(
+            key = missing.key, name = missing.name, count = missing.count,
+            conversionFromEntry = missing.conversionFromEntry, conversionFromPrevious = missing.conversionFromPrevious,
+            dropped = missing.dropped, dropRate = missing.dropRate,
+        ))
+        assertTrue(wire.contains("\"count\":null"))
+        assertTrue(wire.contains("\"count_state\":\"unavailable\""))
     }
 
     @Test
@@ -72,7 +83,7 @@ class FunnelCounterAnalyzerTest {
             steps = steps(2),
             cells = listOf(FunnelStepCell(1, 10), FunnelStepCell(5, 3)),
         )
-        assertEquals(listOf(10, 0), result.steps.map { it.count })
+        assertEquals(listOf(10, null), result.steps.map { it.count })
     }
 
     @Test
@@ -94,9 +105,9 @@ class FunnelCounterAnalyzerTest {
     @Test
     fun `an empty step list produces an empty, zeroed result`() {
         val result = FunnelCounterAnalyzer.analyze(steps = emptyList(), cells = listOf(FunnelStepCell(1, 10)))
-        assertEquals(0, result.entered)
-        assertEquals(0, result.converted)
-        assertEquals(0.0, result.overallConversion)
+        assertNull(result.entered)
+        assertNull(result.converted)
+        assertNull(result.overallConversion)
         assertEquals(emptyList(), result.steps)
     }
 }

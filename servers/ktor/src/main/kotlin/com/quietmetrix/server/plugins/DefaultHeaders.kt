@@ -14,14 +14,14 @@ fun Application.configureDefaultHeaders() {
         call.response.headers.append("Referrer-Policy", "no-referrer")
         // The dashboard is a Compose/Kotlin-Wasm app: WebAssembly instantiation
         // needs 'wasm-unsafe-eval' in script-src, and Compose injects inline
-        // styles (style-src 'unsafe-inline'). Everything else stays same-origin.
+        // styles (style-src 'unsafe-inline'). GitHub supplies the published SDK version.
         call.response.headers.append(
             "Content-Security-Policy",
             "default-src 'self'; " +
                 "script-src 'self' 'wasm-unsafe-eval'; " +
                 "style-src 'self' 'unsafe-inline'; " +
                 "img-src 'self' data:; " +
-                "connect-src 'self'; " +
+                "connect-src 'self' https://api.github.com; " +
                 "frame-ancestors 'none'; " +
                 "base-uri 'self'",
         )

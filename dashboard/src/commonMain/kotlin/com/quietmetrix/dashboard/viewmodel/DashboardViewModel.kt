@@ -920,16 +920,24 @@ class DashboardViewModel(
     fun clearFunnelSaveError() { _state.update { it.copy(funnelSaveError = null) } }
 
     fun deleteFunnel(funnelKey: String) {
-        val projectId = _state.value.currentProjectId ?: return
+        val snapshot = _state.value
+        val projectId = snapshot.currentProjectId ?: return
         scope.launch {
             try {
                 api.deleteFunnel(projectId, funnelKey)
+                if (_state.value.currentProjectId != projectId || _state.value.token != snapshot.token) return@launch
                 _state.update {
-                    it.copy(selectedFunnelKey = if (it.selectedFunnelKey == funnelKey) null else it.selectedFunnelKey)
+                    if (it.selectedFunnelKey == funnelKey) it.copy(
+                        selectedFunnelKey = null, selectedFunnelRevision = null, funnelResults = null,
+                        comparison = it.comparison.copy(funnel = null), analyticsRevision = it.analyticsRevision + 1,
+                        drillDown = null,
+                    ) else it
                 }
                 loadFunnelsOnce()
             } catch (e: Throwable) {
-                _state.update { it.copy(error = e.toUiError("DELETE /projects/{id}/funnels/{key}")) }
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update { if (it.currentProjectId == projectId && it.token == snapshot.token)
+                    it.copy(error = e.toUiError("DELETE /projects/{id}/funnels/{key}")) else it }
             }
         }
     }

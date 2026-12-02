@@ -25,9 +25,15 @@ internal fun currentFunnel(funnels: List<FunnelDto>, selectedKey: String?): Funn
  * uses for the identical condition).
  */
 internal fun funnelHeadlineOutOfTen(results: FunnelResultsResponse?): Int? {
-    if (results == null || results.entered <= 0) return null
-    return (results.overallConversion * 10).roundToInt().coerceIn(0, 10)
+    if (!funnelHasReportableSteps(results)) return null
+    results ?: return null
+    return results.overallConversion?.let { (it * 10).roundToInt().coerceIn(0, 10) }
 }
+
+// The legacy API uses zero both for an unreached step and a privacy-suppressed step.
+// Until the API distinguishes them, neither can be used to calculate a conversion.
+internal fun funnelHasReportableSteps(results: FunnelResultsResponse?): Boolean =
+    results != null && (results.entered ?: 0) > 0 && results.overallConversion != null && results.steps.all { (it.count ?: 0) > 0 }
 
 private val FUNNEL_KEY_PATTERN = Regex("^[a-z0-9_-]{1,64}$")
 
@@ -56,7 +62,7 @@ internal fun shouldShowDropoffBefore(dropped: Int, isFirstStep: Boolean): Boolea
 
 /** Overload taking the step DTO directly, for call sites that already have it. */
 internal fun shouldShowDropoffBefore(step: FunnelStepResultDto, isFirstStep: Boolean): Boolean =
-    shouldShowDropoffBefore(step.dropped, isFirstStep)
+    shouldShowDropoffBefore(step.dropped ?: 0, isFirstStep)
 
 /**
  * Renders [steps] as CSV (header + one row per step: step/count/% of entry/% of previous/
@@ -72,10 +78,10 @@ internal fun funnelStepsToCsv(steps: List<FunnelStepResultDto>): String {
     val rows = steps.map { step ->
         listOf(
             step.name ?: step.key,
-            formatCount(step.count.toLong()),
-            formatPercent(step.conversionFromEntry),
-            formatPercent(step.conversionFromPrevious),
-            formatCount(step.dropped.toLong()),
+            step.count?.toLong()?.let(::formatCount) ?: "—",
+            step.conversionFromEntry?.let(::formatPercent) ?: "—",
+            step.conversionFromPrevious?.let(::formatPercent) ?: "—",
+            step.dropped?.toLong()?.let(::formatCount) ?: "—",
         ).joinToString(",")
     }
     return (listOf(header) + rows).joinToString("\n")

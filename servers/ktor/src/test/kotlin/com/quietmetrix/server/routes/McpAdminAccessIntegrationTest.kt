@@ -115,12 +115,87 @@ class McpAdminAccessIntegrationTest {
         assertEquals(HttpStatusCode.Created, client.post("$base/funnels") { bearerAuth(pat); contentType(ContentType.Application.Json); setBody(funnel) }.status)
         for (resource in listOf("experiments/book_prompt", "funnels/book_start")) {
             assertEquals(HttpStatusCode.OK, client.patch("$base/$resource") { bearerAuth(pat); contentType(ContentType.Application.Json); setBody("""{"name":"Updated"}""") }.status)
-            assertEquals(HttpStatusCode.Unauthorized, client.delete("$base/$resource") { bearerAuth(pat) }.status)
+
         }
+        assertEquals(HttpStatusCode.Unauthorized, client.delete("$base/experiments/book_prompt") { bearerAuth(pat) }.status)
         assertTrue(FunnelRepository(f.db).findByKey(f.project, "book_start")!!.locked)
         assertEquals(HttpStatusCode.OK, client.patch("/api/v1/settings/mcp") { bearerAuth(jwt(f.owner)); contentType(ContentType.Application.Json); setBody("""{"admin_enabled":false}""") }.status)
         assertEquals(HttpStatusCode.Forbidden, client.patch("$base/experiments/book_prompt") { bearerAuth(pat); contentType(ContentType.Application.Json); setBody("""{"name":"Denied"}""") }.status)
         assertEquals(HttpStatusCode.Forbidden, client.patch("$base/funnels/book_start") { bearerAuth(pat); contentType(ContentType.Application.Json); setBody("""{"name":"Denied"}""") }.status)
+    }
+
+    @Test
+    fun `manifest management requires opted in scoped project access`() = testApplication {
+        val f = fixture()
+        val pat = f.tokens.create(f.owner, "mcp", setOf(TokenScopes.ANALYTICS_READ)).token
+        val unscoped = f.tokens.create(f.owner, "other", setOf(TokenScopes.PROJECTS_READ)).token
+        val stranger = f.users.create("manifest-stranger@test.com", "password")
+        f.users.setMcpAdminEnabled(stranger, true)
+        val strangerPat = f.tokens.create(stranger, "other", setOf(TokenScopes.ANALYTICS_READ)).token
+        application { module(f) }
+        val base = "/api/v1/projects/proj_${f.project}/funnels"
+        val body = """{"namespace":"sobuu","revision":7,"funnels":[]}"""
+        assertEquals(HttpStatusCode.Forbidden, client.get("$base/manifest-status") { bearerAuth(pat) }.status)
+        assertEquals(HttpStatusCode.Forbidden, client.post("$base/manifest") { bearerAuth(pat); contentType(ContentType.Application.Json); setBody(body) }.status)
+        f.users.setMcpAdminEnabled(f.owner, true)
+        assertEquals(HttpStatusCode.Forbidden, client.get("$base/manifest-status") { bearerAuth(unscoped) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.get("$base/manifest-status") { bearerAuth(strangerPat) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.post("$base/manifest") { bearerAuth(strangerPat); contentType(ContentType.Application.Json); setBody(body) }.status)
+        val accepted = client.post("$base/manifest") { bearerAuth(pat); contentType(ContentType.Application.Json); setBody(body) }
+        assertEquals(HttpStatusCode.OK, accepted.status)
+        assertTrue(accepted.bodyAsText().contains("\"accepted_revision\":7"))
+        val stale = client.post("$base/manifest") { bearerAuth(pat); contentType(ContentType.Application.Json); setBody(body) }
+        assertTrue(stale.bodyAsText().contains("\"ignored_stale_manifest\":true"))
+        assertTrue(client.get("$base/manifest-status") { bearerAuth(pat) }.bodyAsText().contains("sobuu"))
+    }
+
+    @Test
+    fun `funnel deletion supports delegated PATs and dashboard editors with project isolation`() = testApplication {
+        val f = fixture()
+        val repo = FunnelRepository(f.db)
+        val steps = listOf(
+            com.quietmetrix.server.funnels.FunnelStepDefinition("start", "opened"),
+            com.quietmetrix.server.funnels.FunnelStepDefinition("end", "saved"),
+        )
+        fun create(key: String) = repo.create(f.project, com.quietmetrix.server.funnels.FunnelDefinition(key, key, steps = steps, source = if (key == "sdk_funnel") "sdk" else "dashboard"))
+        create("sdk_funnel"); create("dashboard_funnel")
+        val pat = f.tokens.create(f.owner, "MCP", setOf(TokenScopes.ANALYTICS_READ))
+        val noScope = f.tokens.create(f.owner, "projects", setOf(TokenScopes.PROJECTS_READ))
+        val stranger = f.users.create("outsider@test.com", "password")
+        f.users.setMcpAdminEnabled(stranger, true)
+        val strangerToken = f.tokens.create(stranger, "MCP", setOf(TokenScopes.ANALYTICS_READ))
+        application { module(f) }
+        val reviewer = f.users.create("funnel-reviewer@test.com", "password")
+        f.users.updateRole(reviewer, "reviewer")
+        val base = "/api/v1/projects/proj_${f.project}/funnels"
+        assertEquals(HttpStatusCode.Unauthorized, client.delete("$base/sdk_funnel").status)
+        assertEquals(HttpStatusCode.Forbidden, client.delete("$base/sdk_funnel") { bearerAuth(pat.token) }.status)
+        assertEquals(HttpStatusCode.Forbidden, client.delete("$base/sdk_funnel") { bearerAuth(jwt(reviewer, "reviewer")) }.status)
+        f.users.setMcpAdminEnabled(f.owner, true)
+        assertEquals(HttpStatusCode.Forbidden, client.delete("$base/sdk_funnel") { bearerAuth(noScope.token) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.delete("$base/sdk_funnel") { bearerAuth(strangerToken.token) }.status)
+        assertEquals(HttpStatusCode.OK, client.patch("$base/sdk_funnel") {
+            bearerAuth(pat.token); contentType(ContentType.Application.Json)
+            setBody("""{"name":"Updated SDK funnel"}""")
+        }.status)
+        val edited = repo.findByKey(f.project, "sdk_funnel")!!
+        assertEquals("Updated SDK funnel", edited.name)
+        assertEquals("sdk", edited.source)
+        assertEquals(1, edited.revision)
+        assertTrue(edited.locked)
+        assertEquals(HttpStatusCode.OK, client.delete("$base/sdk_funnel") { bearerAuth(pat.token) }.status)
+        assertEquals(null, repo.findByKey(f.project, "sdk_funnel"))
+        assertEquals(HttpStatusCode.OK, client.delete("$base/sdk_funnel") { bearerAuth(pat.token) }.status)
+        f.users.setMcpAdminEnabled(f.owner, false)
+        assertEquals(HttpStatusCode.Forbidden, client.delete("$base/dashboard_funnel") { bearerAuth(pat.token) }.status)
+        f.users.updateRole(f.owner, "developer")
+        assertEquals(HttpStatusCode.OK, client.delete("$base/dashboard_funnel") { bearerAuth(jwt(f.owner, "developer")) }.status)
+        f.users.updateRole(f.owner, "admin")
+        create("protected")
+        f.users.setMcpAdminEnabled(f.owner, true)
+        f.tokens.revoke(pat.id, f.owner)
+        assertEquals(HttpStatusCode.Unauthorized, client.delete("$base/protected") { bearerAuth(pat.token) }.status)
+        assertTrue(repo.findByKey(f.project, "protected") != null)
     }
 
     @Test

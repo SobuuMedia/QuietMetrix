@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -44,11 +46,25 @@ class OverviewSetupInstructionsScreenshotTest {
 
     @Suppress("DEPRECATION")
     @Test
+    fun showsPublishedVersionAndProvidesFallbackWhenUnavailable() = runComposeUiTest {
+        var available by androidx.compose.runtime.mutableStateOf(true)
+        setContent {
+            val loader: suspend () -> String? = if (available) ({ "1.2.3" }) else ({ null })
+            QuietMetrixTheme(ThemeMode.Dark) { SetupInstructionsSection(loadSdkVersion = loader) }
+        }
+        onNodeWithText("implementation(\"io.github.sobuumedia:quietmetrix-sdk:1.2.3\")").assertExists()
+        available = false
+        onNodeWithText("implementation(\"io.github.sobuumedia:quietmetrix-sdk:<latest-version>\")").assertExists()
+        onNodeWithText("Replace <latest-version> with the latest release from github.com/SobuuMedia/QuietMetrix/releases.").assertExists()
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
     fun defaultsToKotlinAndMatchesGolden() = runComposeUiTest {
         setContent {
             QuietMetrixTheme(ThemeMode.Dark) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp)) {
-                    SetupInstructionsSection(modifier = Modifier.width(640.dp))
+                    SetupInstructionsSection(modifier = Modifier.width(640.dp), loadSdkVersion = { "0.8.2" })
                 }
             }
         }
@@ -62,7 +78,7 @@ class OverviewSetupInstructionsScreenshotTest {
         setContent {
             QuietMetrixTheme(ThemeMode.Dark) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp)) {
-                    SetupInstructionsSection(modifier = Modifier.width(640.dp))
+                    SetupInstructionsSection(modifier = Modifier.width(640.dp), loadSdkVersion = { "0.8.2" })
                 }
             }
         }
@@ -78,7 +94,7 @@ class OverviewSetupInstructionsScreenshotTest {
         setContent {
             QuietMetrixTheme(ThemeMode.Dark) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp)) {
-                    SetupInstructionsSection(modifier = Modifier.width(640.dp))
+                    SetupInstructionsSection(modifier = Modifier.width(640.dp), loadSdkVersion = { "0.8.2" })
                 }
             }
         }
@@ -94,7 +110,7 @@ class OverviewSetupInstructionsScreenshotTest {
         setContent {
             QuietMetrixTheme(ThemeMode.Dark) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp)) {
-                    SetupInstructionsSection(modifier = Modifier.width(640.dp))
+                    SetupInstructionsSection(modifier = Modifier.width(640.dp), loadSdkVersion = { "0.8.2" })
                 }
             }
         }

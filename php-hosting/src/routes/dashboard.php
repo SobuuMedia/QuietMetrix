@@ -221,7 +221,8 @@ function readProjectReportV2(string $projectId, array $query): array {
             $contributors = reportMetricWitnessCountV2($db, $projectId, $metric, $dims, $start, $end, $platform, $group, snapshot: $snapshot);
             if ($contributors >= 5) { $eligibleGroups++; $value += array_sum(array_map(static fn($r) => (int)$r['n'], $group)); }
         }
-        if ($eligibleGroups === 0) return ['value' => null, 'state' => 'suppressed', 'unit' => $unit, 'source' => 'v2'];
+        // A sum of only the visible groups is not the total. Do not silently omit private groups.
+        if ($eligibleGroups === 0 || $eligibleGroups !== count($groups)) return ['value' => null, 'state' => 'suppressed', 'unit' => $unit, 'source' => 'v2'];
         return ['value' => $value, 'state' => $value === 0 ? 'zero' : 'reported', 'unit' => $unit, 'source' => 'v2', 'contributors' => $eligiblePeople['value']];
     };
     $activityMeasure = static fn(string $metric, string $unit): array => $measureFromRows($activityCells($metric, $from, $anchor, $range), $people, $unit, $metric, $from, $anchor);

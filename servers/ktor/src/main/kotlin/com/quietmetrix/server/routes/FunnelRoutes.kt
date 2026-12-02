@@ -7,6 +7,7 @@ import com.quietmetrix.server.funnels.FunnelBreakdownDto
 import com.quietmetrix.server.funnels.FunnelBreakdownValueDto
 import com.quietmetrix.server.funnels.FunnelCounterAnalyzer
 import com.quietmetrix.server.funnels.FunnelDefinition
+import com.quietmetrix.server.funnels.FunnelManifestStatus
 import com.quietmetrix.server.funnels.FunnelRangeDto
 import com.quietmetrix.server.funnels.FunnelRegistrationService
 import com.quietmetrix.server.funnels.FunnelResponse
@@ -21,6 +22,9 @@ import com.quietmetrix.server.funnels.FunnelTrendPointDto
 import com.quietmetrix.server.funnels.FunnelValidation
 import com.quietmetrix.server.funnels.FunnelValidationResult
 import com.quietmetrix.server.funnels.FunnelsResponse
+import com.quietmetrix.server.funnels.ManagedFunnelStatus
+import com.quietmetrix.server.funnels.ManagedManifestRequest
+import com.quietmetrix.server.funnels.ManagedManifestResult
 import com.quietmetrix.server.funnels.RegisterFunnelsRequest
 import com.quietmetrix.server.funnels.RegisterFunnelsResponse
 import com.quietmetrix.server.funnels.UpdateFunnelRequest
@@ -35,9 +39,6 @@ import com.quietmetrix.server.ratelimit.RateLimiter
 import com.quietmetrix.server.util.clientIp
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.header
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -50,6 +51,8 @@ import io.ktor.server.routing.route
 import org.koin.ktor.ext.inject
 import com.quietmetrix.server.util.receiveBounded as receive
 
+private data class FunnelMutationOutcome(val record: FunnelRecord? = null, val status: HttpStatusCode, val error: ErrorResponse? = null)
+
 fun Routing.configureFunnelRoutes() {
     val funnelRepo by inject<FunnelRepository>()
     val projectRepo by inject<ProjectRepository>()
@@ -61,44 +64,7 @@ fun Routing.configureFunnelRoutes() {
     val accessTokenRepo by inject<AccessTokenRepository>()
     val config by inject<AppConfig>()
 
-    /**
-     * Resolves `{projectId}` (the `proj_<id>` form used everywhere else) and checks the
-     * caller has access — admin, owner, or project member. Responds and returns null on any
-     * failure so callers can `?: return@get` etc. Mirrors the inline checks in ProjectRoutes.kt.
-     * JWT-only: used by deletion, which a PAT cannot perform.
-     */
-    suspend fun ApplicationCall.resolveProjectId(): Long? {
-        val projectIdStr = parameters["projectId"] ?: run {
-            respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing projectId"))
-            return null
-        }
-        val id = projectIdStr.removePrefix("proj_").toLongOrNull() ?: run {
-            respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Invalid projectId format"))
-            return null
-        }
-        val principal = principal<JWTPrincipal>() ?: return null
-        val userId = principal.payload.getClaim("userId").asString()
-        val project = projectRepo.findById(id) ?: run {
-            respond(HttpStatusCode.NotFound, ErrorResponse("not_found", "Project not found"))
-            return null
-        }
-        val isAdmin = principal.roleClaim() == "admin"
-        val isOwner = project["ownerUserId"].toString() == userId
-        val membership = if (!isAdmin && !isOwner) memberRepo.findMembership(id, userId.toLong()) else null
-        if (!isAdmin && !isOwner && membership == null) {
-            respond(HttpStatusCode.NotFound, ErrorResponse("not_found", "Project not found"))
-            return null
-        }
-        return id
-    }
-
-    /**
-     * Same resolution as [resolveProjectId] but generalized to an already-resolved
-     * [ApiPrincipal], so the read-only funnel endpoints (list, results) can accept either a
-     * dashboard session or a `qm_pat_…` token scoped `analytics:read`. A PAT is never admin
-     * (see [isAdmin]), so it only reaches projects it owns or is a member of — same as a
-     * non-admin session would.
-     */
+    /** Resolves a project and checks access for dashboard sessions and scoped PATs. */
     suspend fun ApplicationCall.resolveAccessibleProjectId(principal: ApiPrincipal): Long? {
         val projectIdStr = parameters["projectId"] ?: run {
             respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing projectId"))
@@ -149,7 +115,7 @@ fun Routing.configureFunnelRoutes() {
         // Read-only: accepts either a dashboard session JWT or a `qm_pat_…` token scoped
         // analytics:read. Deliberately NOT inside authenticate("auth-jwt") — see
         // resolveApiPrincipal's doc comment. Create/edit uses the opt-in management gate;
-        // deletion remains session-only.
+        // deletion uses the same management gate.
         get {
             val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
                 call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header"))
@@ -161,6 +127,38 @@ fun Routing.configureFunnelRoutes() {
             }
             val projectId = call.resolveAccessibleProjectId(principal) ?: return@get
             call.respond(FunnelsResponse(funnelRepo.listActive(projectId).map { it.toResponse() }))
+        }
+
+        get("/manifest-status") {
+            val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
+                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header")); return@get
+            }
+            if (!principal.canManageAnalytics()) { call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "Management access required")); return@get }
+            val projectId = call.resolveAccessibleProjectId(principal) ?: return@get
+            call.respond(FunnelManifestStatus(funnelRepo.manifestStatus(projectId), funnelRepo.listAll(projectId).map { (record, archivedAt) ->
+                ManagedFunnelStatus(record.toResponse(), archivedAt, funnelRepo.history(projectId, record.funnelKey))
+            }))
+        }
+
+        post("/manifest") {
+            val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
+                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header")); return@post
+            }
+            if (!principal.canManageAnalytics()) { call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "Management access required")); return@post }
+            val projectId = call.resolveAccessibleProjectId(principal) ?: return@post
+            val request = try { call.receive<ManagedManifestRequest>() } catch (exception: Exception) {
+                if (exception is com.quietmetrix.server.util.RequestTooLarge || exception is com.quietmetrix.server.util.RequestBodyTimedOut) throw exception
+                call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_json", "Invalid manifest")); return@post
+            }
+            val namespace = request.namespace
+            val revision = request.revision
+            if (namespace.isBlank() || namespace.length > 128 || revision !in 0..Int.MAX_VALUE.toLong()) {
+                call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Valid namespace and revision required")); return@post
+            }
+            val definitions = request.funnels.map { FunnelDefinition(it.funnelKey, it.name, it.description, it.steps, it.windowSeconds, countMode = it.countMode, identityScope = it.identityScope, correlationProperty = it.correlationProperty) }
+            val outcome = registrationService.registerManifest(projectId, definitions, namespace, revision)
+            val result = outcome.result
+            call.respond(ManagedManifestResult(result.registered, result.skippedLocked, result.rejected, stale = outcome.stale, acceptedRevision = outcome.acceptedRevision))
         }
 
         get("/{funnelKey}/results") {
@@ -244,7 +242,7 @@ fun Routing.configureFunnelRoutes() {
                 )
             }
 
-        // Create/edit accepts explicitly delegated analytics PATs; delete stays JWT-only.
+        // Mutations accept dashboard sessions or explicitly delegated analytics PATs.
         post {
             val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
                 call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header"))
@@ -264,11 +262,6 @@ fun Routing.configureFunnelRoutes() {
                 return@post
             }
 
-            if (funnelRepo.findByKey(projectId, request.funnelKey) != null) {
-                call.respond(HttpStatusCode.Conflict, ErrorResponse("funnel_exists", "A funnel with this key already exists"))
-                return@post
-            }
-
             val definition = FunnelDefinition(
                 funnelKey = request.funnelKey,
                 name = request.name,
@@ -280,14 +273,17 @@ fun Routing.configureFunnelRoutes() {
                 identityScope = request.identityScope,
                 correlationProperty = request.correlationProperty,
             )
-            val result = FunnelValidation.validate(definition, funnelRepo.countActive(projectId))
-            if (result is FunnelValidationResult.Invalid) {
-                call.respond(HttpStatusCode.BadRequest, ErrorResponse("schema_violation", result.errors.joinToString("; ")))
-                return@post
+            val outcome = funnelRepo.withLockedProject(projectId) {
+                if (funnelRepo.findByKey(projectId, request.funnelKey) != null) {
+                    FunnelMutationOutcome(status = HttpStatusCode.Conflict, error = ErrorResponse("funnel_exists", "A funnel with this key already exists"))
+                } else {
+                    val validation = FunnelValidation.validate(definition, funnelRepo.countActive(projectId))
+                    if (validation is FunnelValidationResult.Invalid) {
+                        FunnelMutationOutcome(status = HttpStatusCode.BadRequest, error = ErrorResponse("schema_violation", validation.errors.joinToString("; ")))
+                    } else FunnelMutationOutcome(record = funnelRepo.create(projectId, definition), status = HttpStatusCode.Created)
+                }
             }
-
-            val created = funnelRepo.create(projectId, definition)
-            call.respond(HttpStatusCode.Created, created.toResponse())
+            if (outcome.error != null) call.respond(outcome.status, outcome.error) else call.respond(outcome.status, outcome.record!!.toResponse())
         }
 
         patch("/{funnelKey}") {
@@ -304,11 +300,6 @@ fun Routing.configureFunnelRoutes() {
                 call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing funnelKey"))
                 return@patch
             }
-            val existing = funnelRepo.findByKey(projectId, funnelKey) ?: run {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse("not_found", "Funnel not found"))
-                return@patch
-            }
-
             val request = try {
                 call.receive<UpdateFunnelRequest>()
             } catch (exception: Exception) {
@@ -317,52 +308,54 @@ fun Routing.configureFunnelRoutes() {
                 return@patch
             }
 
-            // Editing a funnel in the dashboard locks it, so SDK auto-registration never
-            // silently overwrites an analyst's edit again.
-            val merged = FunnelDefinition(
-                funnelKey = funnelKey,
-                name = request.name ?: existing.name,
-                description = request.description ?: existing.description,
-                steps = request.steps ?: existing.steps,
-                windowSeconds = request.windowSeconds ?: existing.windowSeconds,
-                source = existing.source,
-                locked = true,
-                countMode = request.countMode ?: existing.countMode,
-                identityScope = request.identityScope ?: existing.identityScope,
-                correlationProperty = if (request.countMode == "actor") null else request.correlationProperty ?: existing.correlationProperty,
-            )
-            val result = FunnelValidation.validate(merged, funnelRepo.countActive(projectId) - 1)
-            if (result is FunnelValidationResult.Invalid) {
-                call.respond(HttpStatusCode.BadRequest, ErrorResponse("schema_violation", result.errors.joinToString("; ")))
-                return@patch
+            val outcome = funnelRepo.withLockedProject(projectId) {
+                val existing = funnelRepo.findByKey(projectId, funnelKey)
+                if (existing == null) {
+                    FunnelMutationOutcome(status = HttpStatusCode.NotFound, error = ErrorResponse("not_found", "Funnel not found"))
+                } else {
+                    val merged = FunnelDefinition(
+                        funnelKey = funnelKey, name = request.name ?: existing.name,
+                        description = request.description ?: existing.description, steps = request.steps ?: existing.steps,
+                        windowSeconds = request.windowSeconds ?: existing.windowSeconds, source = existing.source, locked = true,
+                        countMode = request.countMode ?: existing.countMode, identityScope = request.identityScope ?: existing.identityScope,
+                        correlationProperty = if (request.countMode == "actor") null else request.correlationProperty ?: existing.correlationProperty,
+                    )
+                    val validation = FunnelValidation.validate(merged, funnelRepo.countActive(projectId) - 1)
+                    if (validation is FunnelValidationResult.Invalid) {
+                        FunnelMutationOutcome(status = HttpStatusCode.BadRequest, error = ErrorResponse("schema_violation", validation.errors.joinToString("; ")))
+                    } else {
+                        funnelRepo.update(projectId, funnelKey, name = request.name, description = request.description,
+                            steps = request.steps, windowSeconds = request.windowSeconds, lock = true,
+                            countMode = request.countMode, identityScope = request.identityScope, correlationProperty = request.correlationProperty)
+                        FunnelMutationOutcome(record = funnelRepo.findByKey(projectId, funnelKey), status = HttpStatusCode.OK)
+                    }
+                }
             }
-
-            funnelRepo.update(
-                projectId, funnelKey,
-                name = request.name, description = request.description,
-                steps = request.steps, windowSeconds = request.windowSeconds,
-                lock = true, countMode = request.countMode, identityScope = request.identityScope, correlationProperty = request.correlationProperty,
-            )
-            call.respond(funnelRepo.findByKey(projectId, funnelKey)!!.toResponse())
+            if (outcome.error != null) call.respond(outcome.status, outcome.error) else call.respond(outcome.status, outcome.record!!.toResponse())
         }
 
-        authenticate("auth-jwt") {
-            delete("/{funnelKey}") {
-                val projectId = call.resolveProjectId() ?: return@delete
-                val principal = call.principal<JWTPrincipal>() ?: return@delete
-                if (principal.roleClaim() !in setOf("admin", "developer")) {
-                    call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "You do not have permission to delete funnels"))
-                    return@delete
-                }
-                val funnelKey = call.parameters["funnelKey"] ?: run {
-                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing funnelKey"))
-                    return@delete
-                }
-                if (!funnelRepo.archive(projectId, funnelKey)) {
-                    call.respond(HttpStatusCode.NotFound, ErrorResponse("not_found", "Funnel not found"))
-                    return@delete
-                }
-                call.respond(HttpStatusCode.OK, mapOf("deleted" to true))
+        delete("/{funnelKey}") {
+            val principal = resolveApiPrincipal(call, config, accessTokenRepo) ?: run {
+                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Missing or invalid Authorization header"))
+                return@delete
+            }
+            if (!principal.canManageAnalytics()) {
+                call.respond(HttpStatusCode.Forbidden, ErrorResponse("forbidden", "You do not have permission to delete funnels"))
+                return@delete
+            }
+            val projectId = call.resolveAccessibleProjectId(principal) ?: return@delete
+            val funnelKey = call.parameters["funnelKey"] ?: run {
+                call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Missing funnelKey"))
+                return@delete
+            }
+            val archiveStatus = funnelRepo.withLockedProject(projectId) {
+                if (funnelRepo.archive(projectId, funnelKey)) 1
+                else if (funnelRepo.listAll(projectId).any { it.first.funnelKey == funnelKey }) 0 else -1
+            }
+            when (archiveStatus) {
+                -1 -> call.respond(HttpStatusCode.NotFound, ErrorResponse("not_found", "Funnel not found"))
+                0 -> call.respond(HttpStatusCode.OK, mapOf("archived" to true, "already_archived" to true))
+                else -> call.respond(HttpStatusCode.OK, mapOf("deleted" to true, "archived" to true, "already_archived" to false))
             }
         }
     }
@@ -396,9 +389,8 @@ fun Routing.configureFunnelRoutes() {
 
         val namespace = request.namespace
         val revision = request.revision
-        if (namespace != null && revision != null && !funnelRepo.acceptManifestRevision(projectId, namespace, revision)) {
-            call.respond(RegisterFunnelsResponse(ignoredStaleManifest = true))
-            return@post
+        if (revision != null && revision !in 0..Int.MAX_VALUE.toLong()) {
+            call.respond(HttpStatusCode.BadRequest, ErrorResponse("bad_request", "Invalid manifest revision")); return@post
         }
         val definitions = request.funnels.map {
             FunnelDefinition(
@@ -407,8 +399,9 @@ fun Routing.configureFunnelRoutes() {
                 identityScope = it.identityScope, correlationProperty = it.correlationProperty,
             )
         }
-        val result = registrationService.register(projectId, definitions)
-        call.respond(RegisterFunnelsResponse(result.registered, result.skippedLocked, result.rejected))
+        val outcome = registrationService.registerManifest(projectId, definitions, namespace, revision)
+        val result = outcome.result
+        call.respond(RegisterFunnelsResponse(result.registered, result.skippedLocked, result.rejected, ignoredStaleManifest = outcome.stale))
     }
 
     get("/api/v2/sdk/funnels") {

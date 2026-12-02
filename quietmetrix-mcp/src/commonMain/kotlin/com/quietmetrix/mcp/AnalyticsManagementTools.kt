@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -114,5 +115,49 @@ internal fun analyticsManagementToolSchema(resource: String, update: Boolean): J
 private fun JsonObjectBuilder.field(name: String, type: String, nullable: Boolean = false) {
     putJsonObject(name) {
         if (nullable) putJsonArray("type") { add(type); add("null") } else put("type", type)
+    }
+}
+
+internal fun deleteFunnelToolSchema(): JsonObject = buildJsonObject {
+    put("name", "quietmetrix_delete_funnel")
+    put("description", "Archives a funnel, retaining historical counts. Call quietmetrix_list_funnels first to discover its key. Requires the token owner's explicit MCP admin opt-in in Settings, analytics:read scope and existing project access. SDK registration can recreate an archived SDK funnel. Never enables permissions itself.")
+    putJsonObject("annotations") {
+        put("readOnlyHint", false)
+        put("destructiveHint", true)
+        put("idempotentHint", true)
+        put("openWorldHint", true)
+    }
+    putJsonObject("inputSchema") {
+        put("type", "object")
+        put("additionalProperties", false)
+        putJsonObject("properties") {
+            putJsonObject("project_id") { put("type", "string"); put("pattern", "^[A-Za-z0-9_-]+$") }
+            putJsonObject("funnel_key") { put("type", "string"); put("pattern", "^[a-z0-9_-]{1,64}$") }
+        }
+        putJsonArray("required") { add("project_id"); add("funnel_key") }
+    }
+}
+
+internal fun funnelManifestToolSchema(register: Boolean): JsonObject = buildJsonObject {
+    put("name", if (register) "quietmetrix_register_funnel_manifest" else "quietmetrix_get_funnel_manifest_status")
+    put("description", if (register) "Register a complete revisioned SDK manifest; an empty array advances the fence without archiving. Partial acceptance consumes the revision: inspect rejected and skipped keys, then use a newer coordinated revision. Requires MCP admin opt-in, analytics:read and project access." else "Inspect accepted namespace revision floors and active and archived definitions with historical revision semantics. Requires MCP admin opt-in, analytics:read and project access.")
+    putJsonObject("annotations") { put("readOnlyHint", !register); put("destructiveHint", register); put("idempotentHint", !register); put("openWorldHint", true) }
+    putJsonObject("inputSchema") {
+        put("type", "object"); put("additionalProperties", false)
+        putJsonObject("properties") {
+            putJsonObject("project_id") { put("type", "string"); put("pattern", "^[A-Za-z0-9_-]+$") }
+            if (register) {
+                putJsonObject("namespace") { put("type", "string"); put("minLength", 1); put("maxLength", 128) }
+                putJsonObject("revision") { put("type", "integer"); put("minimum", 0); put("maximum", 2147483647) }
+                putJsonObject("funnels") {
+                    put("type", "array")
+                    put("description", "Complete SDK definitions; [] is a fence and leaves existing funnels intact.")
+                    val create = analyticsManagementToolSchema("funnels", false)
+                    val definition = create["inputSchema"]!!.jsonObject["properties"]!!.jsonObject["definition"]!!
+                    put("items", definition)
+                }
+            }
+        }
+        putJsonArray("required") { add("project_id"); if (register) { add("namespace"); add("revision"); add("funnels") } }
     }
 }

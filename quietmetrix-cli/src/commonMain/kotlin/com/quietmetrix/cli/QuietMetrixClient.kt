@@ -122,6 +122,39 @@ class QuietMetrixClient(private val http: HttpClient) {
         return authenticatedGet(endpoint + (revision?.let { "&revision=$it" } ?: ""), token)
     }
 
+    suspend fun funnelManifestStatus(url: String, token: String, projectId: String): Outcome<String> {
+        require(projectId.matches(Regex("^[A-Za-z0-9_-]+$")))
+        return authenticatedGet("$url/api/v1/projects/$projectId/funnels/manifest-status", token)
+    }
+
+    suspend fun registerFunnelManifest(url: String, token: String, projectId: String, body: JsonObject): Outcome<String> {
+        require(projectId.matches(Regex("^[A-Za-z0-9_-]+$")))
+        return try {
+            val response = http.post("$url/api/v1/projects/$projectId/funnels/manifest", mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json"), body.toString())
+            when (response.status) {
+                in 200..299 -> Outcome.Success(response.body)
+                401, 403 -> Outcome.AuthError("${response.status} — ${response.body}")
+                else -> Outcome.ServerError("server returned ${response.status} — ${response.body}")
+            }
+        } catch (e: Throwable) { Outcome.ServerError("could not reach $url (${e.message})") }
+    }
+
+    /** Archives a funnel using the server's normal analytics management authorization. */
+    suspend fun deleteFunnel(url: String, token: String, projectId: String, funnelKey: String): Outcome<String> {
+        require(projectId.matches(Regex("^[A-Za-z0-9_-]+$")))
+        require(funnelKey.matches(Regex("^[a-z0-9_-]{1,64}$")))
+        return try {
+            val response = http.delete("$url/api/v1/projects/$projectId/funnels/$funnelKey", mapOf("Authorization" to "Bearer $token"))
+            when (response.status) {
+                in 200..299 -> Outcome.Success(response.body)
+                401, 403 -> Outcome.AuthError("${response.status} — ${response.body}")
+                else -> Outcome.ServerError("server returned ${response.status} — ${response.body}")
+            }
+        } catch (e: Throwable) {
+            Outcome.ServerError("could not reach $url (${e.message})")
+        }
+    }
+
     /** Server authorization, validation, revisioning and lifecycle rules remain authoritative. */
     suspend fun manageAnalytics(
         url: String, token: String, projectId: String, resource: String,

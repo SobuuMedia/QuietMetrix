@@ -132,6 +132,7 @@ function funnelResultsEnvelope(array $funnel, int $windowSeconds, array $steps, 
         'entered' => $analyzed['entered'],
         'converted' => $analyzed['converted'],
         'overall_conversion' => $analyzed['overall_conversion'],
+        'state' => $analyzed['overall_conversion'] === null || count(array_filter($analyzed['steps'], static fn($step) => $step['count'] === null)) > 0 ? 'unavailable' : 'reported',
         'median_total_ms' => $analyzed['median_total_ms'],
         'steps' => $analyzed['steps'],
         'breakdown' => $analyzed['breakdown'],
@@ -157,8 +158,13 @@ function handleFunnelsList(string $projectId): void {
  * → creates a funnel. Admin or developer only.
  */
 function handleFunnelsCreate(string $projectId): void {
-    $session = requireAnalyticsManagementAccess($projectId);
+    requireAnalyticsManagementAccess($projectId);
+    $result = withFunnelProjectLock($projectId, fn() => handleFunnelsCreateLocked($projectId));
+    if (isset($result['error'])) errorResponse($result['status'], $result['error'], $result['message']);
+    else jsonResponse($result['status'], $result['body']);
+}
 
+function handleFunnelsCreateLocked(string $projectId): array {
     $body = getJsonBody();
     $definition = [
         'funnel_key' => $body['funnel_key'] ?? '',
@@ -175,22 +181,18 @@ function handleFunnelsCreate(string $projectId): void {
     $existingCount = countActiveFunnels($projectId);
     $errors = validateFunnelDefinition($definition, $existingCount);
     if (!empty($errors)) {
-        errorResponse(400, 'schema_violation', implode('; ', $errors));
-        return;
+        return ['status' => 400, 'error' => 'schema_violation', 'message' => implode('; ', $errors)];
     }
 
     $stmt = getDb()->prepare('SELECT 1 FROM funnels WHERE project_id = ? AND funnel_key = ? AND archived_at IS NULL LIMIT 1');
     $stmt->execute([$projectId, $definition['funnel_key']]);
     if ($stmt->fetchColumn() !== false) {
-        errorResponse(409, 'funnel_exists', 'A funnel with this key already exists');
-        return;
+        return ['status' => 409, 'error' => 'funnel_exists', 'message' => 'A funnel with this key already exists'];
     }
 
     $id = uuid4();
     $now = now();
     $db = getDb();
-    $db->beginTransaction();
-    try {
     $db->prepare(
         'INSERT INTO funnels
             (id, project_id, funnel_key, name, description, steps, window_seconds, source, locked, count_mode, identity_scope, correlation_property, revision, created_at, updated_at)
@@ -201,13 +203,7 @@ function handleFunnelsCreate(string $projectId): void {
         'dashboard', 0, $definition['count_mode'], $definition['identity_scope'], $definition['correlation_property'], 1, $now, $now,
     ]);
     insertFunnelRevisionSnapshot($projectId, $definition, 1);
-    $db->commit();
-    } catch (Throwable $error) {
-        if ($db->inTransaction()) $db->rollBack();
-        throw $error;
-    }
-
-    jsonResponse(201, findFunnelResponse($projectId, $definition['funnel_key']));
+    return ['status' => 201, 'body' => findFunnelResponse($projectId, $definition['funnel_key'])];
 }
 
 /**
@@ -216,12 +212,16 @@ function handleFunnelsCreate(string $projectId): void {
  * is skipped by SDK auto-registration so an analyst's edit is never silently overwritten).
  */
 function handleFunnelUpdate(string $projectId, string $funnelKey): void {
-    $session = requireAnalyticsManagementAccess($projectId);
+    requireAnalyticsManagementAccess($projectId);
+    $result = withFunnelProjectLock($projectId, fn() => handleFunnelUpdateLocked($projectId, $funnelKey));
+    if (isset($result['error'])) errorResponse($result['status'], $result['error'], $result['message']);
+    else jsonResponse($result['status'], $result['body']);
+}
 
+function handleFunnelUpdateLocked(string $projectId, string $funnelKey): array {
     $existing = findFunnelRow($projectId, $funnelKey);
     if ($existing === null) {
-        errorResponse(404, 'not_found', 'Funnel not found');
-        return;
+        return ['status' => 404, 'error' => 'not_found', 'message' => 'Funnel not found'];
     }
 
     $body = getJsonBody();
@@ -236,8 +236,7 @@ function handleFunnelUpdate(string $projectId, string $funnelKey): void {
     // Excludes the funnel being edited from its own count.
     $errors = validateFunnelDefinition($definition, countActiveFunnels($projectId) - 1);
     if (!empty($errors)) {
-        errorResponse(400, 'schema_violation', implode('; ', $errors));
-        return;
+        return ['status' => 400, 'error' => 'schema_violation', 'message' => implode('; ', $errors)];
     }
 
     $normalizedSteps = funnelStepsForWire($steps);
@@ -245,8 +244,6 @@ function handleFunnelUpdate(string $projectId, string $funnelKey): void {
         (int)$windowSeconds !== (int)$existing['window_seconds'] || $definition['count_mode'] !== $existing['count_mode'] || $definition['identity_scope'] !== $existing['identity_scope'] || $definition['correlation_property'] !== $existing['correlation_property'];
     $nextRevision = (int)$existing['revision'] + ($semanticChanged ? 1 : 0);
     $db = getDb();
-    $db->beginTransaction();
-    try {
     $db->prepare(
         'UPDATE funnels SET name = ?, description = ?, steps = ?, window_seconds = ?, count_mode = ?, identity_scope = ?, correlation_property = ?, revision = ?, locked = 1, updated_at = ?
           WHERE project_id = ? AND funnel_key = ? AND archived_at IS NULL'
@@ -255,30 +252,45 @@ function handleFunnelUpdate(string $projectId, string $funnelKey): void {
         $projectId, $funnelKey,
     ]);
     if ($semanticChanged) insertFunnelRevisionSnapshot($projectId, $definition, $nextRevision);
-    $db->commit();
-    } catch (Throwable $error) {
-        if ($db->inTransaction()) $db->rollBack();
-        throw $error;
-    }
+    return ['status' => 200, 'body' => findFunnelResponse($projectId, $funnelKey)];
+}
 
-    jsonResponse(200, findFunnelResponse($projectId, $funnelKey));
+/** Serialize all SDK and management registration and archive writes for a project. */
+function withFunnelProjectLock(string $projectId, callable $operation) {
+    $db = getDb();
+    $db->beginTransaction();
+    try {
+        if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            // SQLite has database-level write locks; acquire one before any reads.
+            $lock = $db->prepare('UPDATE projects SET id = id WHERE id = ?');
+        } else {
+            $lock = $db->prepare('SELECT id FROM projects WHERE id = ? FOR UPDATE');
+        }
+        $lock->execute([$projectId]);
+        $result = $operation();
+        $db->commit();
+        return $result;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $e;
+    }
 }
 
 /** DELETE /api/v1/projects/{id}/funnels/{funnelKey} → soft-delete (archive). */
 function handleFunnelDelete(string $projectId, string $funnelKey): void {
-    $session = requireSession();
-    requireProjectAccess($session, $projectId);
-    requireRole($session, ['admin', 'developer']);
+    requireAnalyticsManagementAccess($projectId);
 
-    $stmt = getDb()->prepare(
-        'UPDATE funnels SET archived_at = ? WHERE project_id = ? AND funnel_key = ? AND archived_at IS NULL'
-    );
-    $stmt->execute([now(), $projectId, $funnelKey]);
-    if ($stmt->rowCount() === 0) {
-        errorResponse(404, 'not_found', 'Funnel not found');
-        return;
-    }
-    jsonResponse(200, ['deleted' => true]);
+    $result = withFunnelProjectLock($projectId, function () use ($projectId, $funnelKey) {
+        $stmt = getDb()->prepare(
+            'UPDATE funnels SET archived_at = ? WHERE project_id = ? AND funnel_key = ? AND archived_at IS NULL'
+        );
+        $stmt->execute([now(), $projectId, $funnelKey]);
+        if ($stmt->rowCount() > 0) return ['deleted' => true, 'archived' => true, 'already_archived' => false];
+        if (findArchivedFunnelRow($projectId, $funnelKey) !== null) return ['archived' => true, 'already_archived' => true];
+        return null;
+    });
+    if ($result === null) { errorResponse(404, 'not_found', 'Funnel not found'); return; }
+    jsonResponse(200, $result);
 }
 
 /**
@@ -292,7 +304,27 @@ function handleFunnelsRegister(): void {
     $projectId = requireApiKey();
     enforceLimit("funnels:register:{$projectId}", 1, 10);
 
+    registerFunnelsForProject($projectId, getJsonBody());
+}
+
+function handleManagedFunnelsRegister(string $projectId): void {
+    requireAnalyticsManagementAccess($projectId);
     $body = getJsonBody();
+    if (!isset($body['namespace'], $body['revision'], $body['funnels']) || !is_string($body['namespace']) || $body['namespace'] === '' || strlen($body['namespace']) > 128) {
+        errorResponse(400, 'bad_request', 'A namespace, revision and complete funnels array are required'); return;
+    }
+    if (!is_array($body['funnels']) || ($body['funnels'] !== [] && array_keys($body['funnels']) !== range(0, count($body['funnels']) - 1))) {
+        errorResponse(400, 'bad_request', 'funnels must be an array'); return;
+    }
+    foreach ($body['funnels'] as $definition) {
+        if (!is_array($definition) || !isset($definition['funnel_key']) || !is_string($definition['funnel_key']) || $definition['funnel_key'] === '') {
+            errorResponse(400, 'bad_request', 'Each funnel must have a nonempty funnel_key'); return;
+        }
+    }
+    registerFunnelsForProject($projectId, $body);
+}
+
+function registerFunnelsForProject(string $projectId, array $body): void {
     $funnels = $body['funnels'] ?? null;
     if (!is_array($funnels)) {
         errorResponse(400, 'invalid_request', 'Body must be { "funnels": [ ... ] }');
@@ -300,9 +332,26 @@ function handleFunnelsRegister(): void {
     }
     $namespace = $body['namespace'] ?? null;
     $revision = $body['revision'] ?? null;
-    if ($namespace !== null && $revision !== null && !acceptFunnelManifestRevision($projectId, $namespace, $revision)) {
-        jsonResponse(200, ['registered' => [], 'skipped_locked' => [], 'rejected' => [], 'ignored_stale_manifest' => true]);
+    if ($revision !== null && (!is_int($revision) || $revision < 0 || $revision > 2147483647)) {
+        errorResponse(400, 'bad_request', 'Invalid manifest revision');
         return;
+    }
+    $result = withFunnelProjectLock($projectId, fn() => registerFunnelsLocked($projectId, $funnels, $namespace, $revision));
+    jsonResponse(200, $result);
+}
+
+function registerFunnelsLocked(string $projectId, array $funnels, $namespace, $revision): array {
+    $manifestRevision = $revision;
+    // Payloads from older SDKs may omit either field. Once legacy is fenced they
+    // must not bypass that fence and restore a retired definition.
+    if (!is_string($namespace) || $namespace === '' || $revision === null) {
+        $legacyFloor = currentFunnelManifestRevision($projectId, 'legacy');
+        if ($legacyFloor !== null) {
+            return ['registered' => [], 'skipped_locked' => [], 'rejected' => (object)[], 'ignored_stale_manifest' => true, 'accepted_revision' => $legacyFloor];
+        }
+    }
+    if ($namespace !== null && $revision !== null && !acceptFunnelManifestRevision($projectId, $namespace, $revision)) {
+        return ['registered' => [], 'skipped_locked' => [], 'rejected' => (object)[], 'ignored_stale_manifest' => true, 'accepted_revision' => currentFunnelManifestRevision($projectId, $namespace)];
     }
 
     $registered = [];
@@ -339,6 +388,21 @@ function handleFunnelsRegister(): void {
             continue;
         }
 
+        if ($manifestRevision !== null) {
+            $sameCurrentSemantics = $existing !== null && (int)$existing['revision'] === $manifestRevision &&
+                funnelSemanticSteps(json_decode($existing['steps'], true) ?? []) === funnelSemanticSteps(funnelStepsForWire($steps)) &&
+                (int)$existing['window_seconds'] === (int)$windowSeconds && $existing['count_mode'] === $countMode &&
+                $existing['identity_scope'] === $identityScope && $existing['correlation_property'] === $correlationProperty;
+            if (!$sameCurrentSemantics) {
+                $snapshot = getDb()->prepare('SELECT 1 FROM funnel_definition_revisions WHERE project_id = ? AND funnel_key = ? AND revision = ?');
+                $snapshot->execute([$projectId, $funnelKey, $manifestRevision]);
+                if ($snapshot->fetchColumn() !== false) {
+                    $rejected[$funnelKey] = 'Revision already exists in funnel history; use a newer coordinated revision';
+                    continue;
+                }
+            }
+        }
+
         $stepsJson = json_encode(funnelStepsForWire($steps), JSON_UNESCAPED_UNICODE);
         $now = now();
         if ($existing === null && $archived === null) {
@@ -347,12 +411,12 @@ function handleFunnelsRegister(): void {
                     (id, project_id, funnel_key, name, description, steps, window_seconds, source, locked, count_mode, identity_scope, correlation_property, revision, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([uuid4(), $projectId, $funnelKey, $name, $description, $stepsJson, $windowSeconds, 'sdk', 0,
-                $countMode, $identityScope, $correlationProperty, 1, $now, $now]);
-            insertFunnelRevisionSnapshot($projectId, $definition, 1);
+                $countMode, $identityScope, $correlationProperty, $manifestRevision ?? 1, $now, $now]);
+            insertFunnelRevisionSnapshot($projectId, $definition, $manifestRevision ?? 1);
         } elseif ($archived !== null) {
             // The unique project/key row remains after deletion. Restore it rather than trying
             // an insert which would otherwise make SDK registration fail forever.
-            $revision = (int)$archived['revision'] + 1;
+            $revision = $manifestRevision ?? ((int)$archived['revision'] + 1);
             getDb()->prepare(
                 'UPDATE funnels SET name = ?, description = ?, steps = ?, window_seconds = ?, source = ?, locked = 0,
                     count_mode = ?, identity_scope = ?, correlation_property = ?, revision = ?, archived_at = NULL, updated_at = ?
@@ -364,19 +428,21 @@ function handleFunnelsRegister(): void {
             $semanticChanged = funnelSemanticSteps(json_decode($existing['steps'], true) ?? []) !== funnelSemanticSteps(funnelStepsForWire($steps)) ||
                 (int)$existing['window_seconds'] !== (int)$windowSeconds || $existing['count_mode'] !== $countMode ||
                 $existing['identity_scope'] !== $identityScope || $existing['correlation_property'] !== $correlationProperty;
-            $revision = (int)$existing['revision'] + ($semanticChanged ? 1 : 0);
+            $revision = $manifestRevision ?? ((int)$existing['revision'] + ($semanticChanged ? 1 : 0));
             getDb()->prepare(
                 'UPDATE funnels SET name = ?, description = ?, steps = ?, window_seconds = ?, source = ?, locked = 0,
                     count_mode = ?, identity_scope = ?, correlation_property = ?, revision = ?, updated_at = ?
                   WHERE project_id = ? AND funnel_key = ? AND archived_at IS NULL'
             )->execute([$name, $description, $stepsJson, $windowSeconds, 'sdk', $countMode, $identityScope,
                 $correlationProperty, $revision, $now, $projectId, $funnelKey]);
-            if ($semanticChanged) insertFunnelRevisionSnapshot($projectId, $definition, $revision);
+            if ($semanticChanged || $revision !== (int)$existing['revision']) {
+                    insertFunnelRevisionSnapshot($projectId, $definition, $revision);
+            }
         }
         $registered[] = $funnelKey;
     }
 
-    jsonResponse(200, ['registered' => $registered, 'skipped_locked' => $skippedLocked, 'rejected' => $rejected, 'ignored_stale_manifest' => false]);
+    return ['registered' => $registered, 'skipped_locked' => $skippedLocked, 'rejected' => (object)$rejected, 'ignored_stale_manifest' => false, 'accepted_revision' => is_string($namespace) ? currentFunnelManifestRevision($projectId, $namespace) : null];
 }
 
 /** Active (non-archived) funnel count for a project. */
@@ -429,6 +495,37 @@ function funnelSemanticSteps(array $steps): string {
         ];
     }
     return json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+function currentFunnelManifestRevision(string $projectId, string $namespace): ?int {
+    $stmt = getDb()->prepare('SELECT revision FROM funnel_manifests WHERE project_id = ? AND namespace = ?');
+    $stmt->execute([$projectId, $namespace]);
+    $revision = $stmt->fetchColumn();
+    return $revision === false ? null : (int)$revision;
+}
+
+function handleFunnelManifestStatus(string $projectId): void {
+    requireAnalyticsManagementAccess($projectId);
+    $db = getDb();
+    $stmt = $db->prepare('SELECT namespace, revision, updated_at FROM funnel_manifests WHERE project_id = ? ORDER BY namespace');
+    $stmt->execute([$projectId]);
+    $manifests = $stmt->fetchAll();
+    foreach ($manifests as &$manifest) $manifest['revision'] = (int)$manifest['revision'];
+    unset($manifest);
+    $stmt = $db->prepare('SELECT * FROM funnels WHERE project_id = ? ORDER BY created_at');
+    $stmt->execute([$projectId]);
+    $funnels = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $funnel = rowToFunnelResponse($row);
+        $funnel = ['definition' => $funnel, 'archived_at' => $row['archived_at']];
+        $history = $db->prepare('SELECT revision, steps, window_seconds, count_mode, identity_scope, correlation_property, created_at FROM funnel_definition_revisions WHERE project_id = ? AND funnel_key = ? ORDER BY revision');
+        $history->execute([$projectId, $row['funnel_key']]);
+        $funnel['history'] = $history->fetchAll();
+        foreach ($funnel['history'] as &$entry) { $entry['revision'] = (int)$entry['revision']; $entry['window_seconds'] = (int)$entry['window_seconds']; $entry['steps'] = json_decode($entry['steps'], true); }
+        unset($entry);
+        $funnels[] = $funnel;
+    }
+    jsonResponse(200, ['manifests' => $manifests, 'funnels' => $funnels]);
 }
 
 /** Returns false for equal/older revisions, preventing old app releases from clobbering code-owned funnels. */

@@ -1,10 +1,13 @@
 package com.quietmetrix.server.persistence
 
 import com.quietmetrix.server.funnels.FunnelDefinition
+import com.quietmetrix.server.funnels.FunnelHistoryEntry
 import com.quietmetrix.server.funnels.FunnelStepDefinition
+import com.quietmetrix.server.funnels.ManifestStatusEntry
 import com.quietmetrix.server.persistence.tables.FunnelDefinitionRevisions
 import com.quietmetrix.server.persistence.tables.FunnelManifests
 import com.quietmetrix.server.persistence.tables.Funnels
+import com.quietmetrix.server.persistence.tables.Projects
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
@@ -38,7 +41,13 @@ class FunnelRepository(private val database: Database) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun create(projectId: Long, definition: FunnelDefinition): FunnelRecord {
+    /** One project row serializes SDK registrations, fences and archives across server instances. */
+    fun <T> withLockedProject(projectId: Long, operation: () -> T): T = transaction(database) {
+        checkNotNull(Projects.selectAll().where { Projects.id eq projectId }.forUpdate().singleOrNull())
+        operation()
+    }
+
+    fun create(projectId: Long, definition: FunnelDefinition, sdkRevision: Int? = null): FunnelRecord {
         val now = LocalDateTime.now()
         transaction(database) {
             Funnels.insert {
@@ -53,11 +62,11 @@ class FunnelRepository(private val database: Database) {
                 it[countMode] = definition.countMode
                 it[identityScope] = definition.identityScope
                 it[correlationProperty] = definition.correlationProperty
-                it[revision] = 1
+                it[revision] = sdkRevision ?: 1
                 it[createdAt] = now
                 it[updatedAt] = now
             }
-            insertRevision(projectId, definition, 1)
+            insertRevision(projectId, definition, sdkRevision ?: 1)
         }
         return findByKey(projectId, definition.funnelKey)!!
     }
@@ -87,6 +96,28 @@ class FunnelRepository(private val database: Database) {
             .where { (Funnels.projectId eq projectId) and (Funnels.archivedAt.isNull()) }
             .orderBy(Funnels.createdAt)
             .map(::rowToRecord)
+    }
+
+    fun listAll(projectId: Long): List<Pair<FunnelRecord, String?>> = transaction(database) {
+        Funnels.selectAll().where { Funnels.projectId eq projectId }.orderBy(Funnels.createdAt)
+            .map { rowToRecord(it) to it[Funnels.archivedAt]?.toString() }
+    }
+
+    fun hasRevision(projectId: Long, key: String, revision: Int): Boolean = transaction(database) {
+        FunnelDefinitionRevisions.selectAll().where { (FunnelDefinitionRevisions.projectId eq projectId) and (FunnelDefinitionRevisions.funnelKey eq key) and (FunnelDefinitionRevisions.revision eq revision) }.count() > 0
+    }
+
+    fun manifestStatus(projectId: Long): List<ManifestStatusEntry> = transaction(database) {
+        FunnelManifests.selectAll().where { FunnelManifests.projectId eq projectId }.map {
+            ManifestStatusEntry(it[FunnelManifests.namespace], it[FunnelManifests.revision], it[FunnelManifests.updatedAt].toString())
+        }
+    }
+
+    fun history(projectId: Long, key: String): List<FunnelHistoryEntry> = transaction(database) {
+        FunnelDefinitionRevisions.selectAll().where { (FunnelDefinitionRevisions.projectId eq projectId) and (FunnelDefinitionRevisions.funnelKey eq key) }
+            .orderBy(FunnelDefinitionRevisions.revision).map {
+                FunnelHistoryEntry(it[FunnelDefinitionRevisions.revision], json.decodeFromString(it[FunnelDefinitionRevisions.steps]), it[FunnelDefinitionRevisions.windowSeconds], it[FunnelDefinitionRevisions.countMode], it[FunnelDefinitionRevisions.identityScope], it[FunnelDefinitionRevisions.correlationProperty], it[FunnelDefinitionRevisions.createdAt].toString())
+            }
     }
 
     fun countActive(projectId: Long): Int = transaction(database) {
@@ -167,11 +198,11 @@ class FunnelRepository(private val database: Database) {
     }
 
     /** Restores an archived definition in place, preserving the unique project/key row. */
-    fun restore(projectId: Long, definition: FunnelDefinition): Boolean = transaction(database) {
+    fun restore(projectId: Long, definition: FunnelDefinition, sdkRevision: Int? = null): Boolean = transaction(database) {
         val existing = Funnels.selectAll().where {
             (Funnels.projectId eq projectId) and (Funnels.funnelKey eq definition.funnelKey) and Funnels.archivedAt.isNotNull()
         }.singleOrNull() ?: return@transaction false
-        val nextRevision = existing[Funnels.revision] + 1
+        val nextRevision = sdkRevision ?: (existing[Funnels.revision] + 1)
         val changed = Funnels.update({ (Funnels.projectId eq projectId) and (Funnels.funnelKey eq definition.funnelKey) and Funnels.archivedAt.isNotNull() }) {
             it[name] = definition.name
             it[description] = definition.description
@@ -186,19 +217,21 @@ class FunnelRepository(private val database: Database) {
             it[archivedAt] = null
             it[updatedAt] = LocalDateTime.now()
         } > 0
-        if (changed) insertRevision(projectId, definition, nextRevision)
+        if (changed) {
+            insertRevision(projectId, definition, nextRevision)
+        }
         changed
     }
 
     /** Replaces the SDK-owned fields without unlocking a dashboard-owned definition. */
-    fun replaceSdkDefinition(projectId: Long, definition: FunnelDefinition): Boolean = transaction(database) {
+    fun replaceSdkDefinition(projectId: Long, definition: FunnelDefinition, sdkRevision: Int? = null): Boolean = transaction(database) {
         val existing = Funnels.selectAll().where {
             (Funnels.projectId eq projectId) and (Funnels.funnelKey eq definition.funnelKey) and Funnels.archivedAt.isNull()
         }.singleOrNull() ?: return@transaction false
         val semanticChange = json.decodeFromString<List<FunnelStepDefinition>>(existing[Funnels.steps]) != definition.steps ||
             existing[Funnels.windowSeconds] != definition.windowSeconds || existing[Funnels.countMode] != definition.countMode ||
             existing[Funnels.identityScope] != definition.identityScope || existing[Funnels.correlationProperty] != definition.correlationProperty
-        val nextRevision = existing[Funnels.revision] + if (semanticChange) 1 else 0
+        val nextRevision = sdkRevision ?: (existing[Funnels.revision] + if (semanticChange) 1 else 0)
         val changed = Funnels.update({ (Funnels.projectId eq projectId) and (Funnels.funnelKey eq definition.funnelKey) and Funnels.archivedAt.isNull() }) {
             it[name] = definition.name
             it[description] = definition.description
@@ -212,12 +245,14 @@ class FunnelRepository(private val database: Database) {
             it[revision] = nextRevision
             it[updatedAt] = LocalDateTime.now()
         } > 0
-        if (changed && semanticChange) insertRevision(projectId, definition, nextRevision)
+        if (changed && (semanticChange || nextRevision != existing[Funnels.revision])) {
+            insertRevision(projectId, definition, nextRevision)
+        }
         changed
     }
 
     /** Soft-delete. Returns false if no active funnel with this key exists. */
-    fun archive(projectId: Long, funnelKey: String): Boolean = transaction(database) {
+    fun archive(projectId: Long, funnelKey: String): Boolean = withLockedProject(projectId) {
         Funnels.update({
             (Funnels.projectId eq projectId) and (Funnels.funnelKey eq funnelKey) and (Funnels.archivedAt.isNull())
         }) {

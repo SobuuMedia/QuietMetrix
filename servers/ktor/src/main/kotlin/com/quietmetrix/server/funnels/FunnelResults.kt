@@ -10,11 +10,11 @@ package com.quietmetrix.server.funnels
 data class FunnelStepResult(
     val key: String,
     val name: String?,
-    val count: Int,
-    val conversionFromEntry: Double,
-    val conversionFromPrevious: Double,
-    val dropped: Int,
-    val dropRate: Double,
+    val count: Int?,
+    val conversionFromEntry: Double?,
+    val conversionFromPrevious: Double?,
+    val dropped: Int?,
+    val dropRate: Double?,
     val medianMsFromPrevious: Long?,
     val p90MsFromPrevious: Long?,
 )
@@ -39,9 +39,9 @@ data class FunnelTrendPoint(
 )
 
 data class FunnelResults(
-    val entered: Int,
-    val converted: Int,
-    val overallConversion: Double,
+    val entered: Int?,
+    val converted: Int?,
+    val overallConversion: Double?,
     val medianTotalMs: Long?,
     val steps: List<FunnelStepResult>,
     val breakdown: FunnelBreakdown?,

@@ -293,7 +293,8 @@ private class ReportReader(private val cells: List<ResultRow>, private val legac
             rows to (windowWitnesses(projectId, metric, dims, from, to, selection, rows) >= 5)
         }
         val eligible = grouped.filter { it.second }
-        if (eligible.isEmpty()) return ReportMeasure(state = "suppressed", unit = unit, source = "v2")
+        // A sum of only the visible groups is not the total.
+        if (eligible.size != grouped.size) return ReportMeasure(state = "suppressed", unit = unit, source = "v2")
         val value = eligible.sumOf { (rows, _) -> rows.sumOf { it[CounterCellsV2.n] } }
         return ReportMeasure(
             value = value, state = if (value == 0L) "zero" else "reported", unit = unit,

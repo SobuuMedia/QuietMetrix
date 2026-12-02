@@ -20,6 +20,11 @@ class FakeHttpClient(private val responses: MutableList<Result<HttpResponse>> = 
     private fun next(): HttpResponse =
         (responses.removeFirstOrNull() ?: error("FakeHttpClient: no more responses queued")).getOrThrow()
 
+    override suspend fun delete(url: String, headers: Map<String, String>): HttpResponse {
+        requests += Request("DELETE", url, headers, null)
+        return next()
+    }
+
     override suspend fun get(url: String, headers: Map<String, String>): HttpResponse {
         requests += Request("GET", url, headers, null)
         return next()

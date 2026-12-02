@@ -106,7 +106,7 @@ if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
     header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
 }
 
-$cspConnectSrc = defined('CSP_CONNECT_SRC') ? CSP_CONNECT_SRC : "'self'";
+$cspConnectSrc = (defined('CSP_CONNECT_SRC') ? CSP_CONNECT_SRC : "'self'") . ' https://api.github.com';
 header("Content-Security-Policy: default-src 'self'; "
      . "script-src 'self' 'wasm-unsafe-eval'; "
      . "style-src 'self' 'unsafe-inline'; "
@@ -324,6 +324,18 @@ if ($method === 'DELETE' && preg_match('#^/api/v1/projects/([^/]+)/members/([^/]
 }
 
 // ---- Funnels (session auth) ----
+
+if ($method === 'GET' && preg_match('#^/api/v1/projects/([^/]+)/funnels/manifest-status$#', $uri, $m)) {
+    require_once __DIR__ . '/src/routes/funnels.php';
+    handleFunnelManifestStatus($m[1]);
+    exit;
+}
+
+if ($method === 'POST' && preg_match('#^/api/v1/projects/([^/]+)/funnels/manifest$#', $uri, $m)) {
+    require_once __DIR__ . '/src/routes/funnels.php';
+    handleManagedFunnelsRegister($m[1]);
+    exit;
+}
 
 if ($method === 'GET' && preg_match('#^/api/v1/projects/([^/]+)/funnels/([^/]+)/results$#', $uri, $m)) {
     require_once __DIR__ . '/src/routes/funnels.php';

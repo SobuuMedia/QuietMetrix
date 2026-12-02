@@ -176,7 +176,9 @@ private fun resolveDrillDown(state: DashboardState, kind: String, key: String, p
         }
         "funnel" -> {
             explanation = Res.string.drill_funnel_detail
-            rows = state.funnelResults?.steps.orEmpty().map { DrillDownRow(it.name ?: it.key, formatCount(it.count.toLong()), it.count.toFloat()) }
+            rows = state.funnelResults?.steps.orEmpty().mapNotNull { step ->
+                step.count?.let { count -> DrillDownRow(step.name ?: step.key, formatCount(count.toLong()), count.toFloat()) }
+            }
             title = when (key) { "started" -> Res.string.funnel_kpi_started; "completed" -> Res.string.funnel_kpi_completed; "rate" -> Res.string.funnel_kpi_success_rate; else -> null }
             fraction = key == "rate"
             when (key) { "started" -> state.funnelResults?.entered; "completed" -> state.funnelResults?.converted; "rate" -> state.funnelResults?.overallConversion; else -> state.funnelResults?.steps?.firstOrNull { it.key == key }?.count }

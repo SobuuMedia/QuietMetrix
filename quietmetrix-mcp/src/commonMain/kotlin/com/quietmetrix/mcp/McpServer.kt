@@ -88,6 +88,9 @@ class McpServer(private val client: QuietMetrixClient, private val env: Map<Stri
             add(experimentResultsToolSchema())
             add(analyticsManagementToolSchema("funnels", false))
             add(analyticsManagementToolSchema("funnels", true))
+            add(deleteFunnelToolSchema())
+            add(funnelManifestToolSchema(false))
+            add(funnelManifestToolSchema(true))
         }
     }
 
@@ -111,7 +114,43 @@ class McpServer(private val client: QuietMetrixClient, private val env: Map<Stri
             "quietmetrix_get_experiment_results" -> callExperimentResults(arguments)
             "quietmetrix_create_funnel" -> callAnalyticsManagement(arguments, "funnels", false)
             "quietmetrix_update_funnel" -> callAnalyticsManagement(arguments, "funnels", true)
+            "quietmetrix_delete_funnel", "quietmetrix_archive_funnel" -> callDeleteFunnel(arguments)
+            "quietmetrix_get_funnel_manifest_status" -> callFunnelManifest(arguments, false)
+            "quietmetrix_register_funnel_manifest" -> callFunnelManifest(arguments, true)
             else -> toolError("Unknown tool: $name")
+        }
+    }
+
+    private suspend fun callFunnelManifest(arguments: JsonObject, register: Boolean): JsonObject {
+        val url = resolveUrl(arguments) ?: return toolError("QUIETMETRIX_URL must match the configured HTTPS origin.")
+        val token = resolveToken() ?: return toolError("QUIETMETRIX_TOKEN is not configured.")
+        val project = (arguments["project_id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.matches(Regex("^[A-Za-z0-9_-]+$")) } ?: return toolError("A valid project_id is required.")
+        val outcome = if (!register) client.funnelManifestStatus(url, token, project) else {
+            val namespace = (arguments["namespace"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() && it.length <= 128 } ?: return toolError("A valid namespace is required.")
+            val revision = (arguments["revision"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 } ?: return toolError("revision must be a non-negative integer.")
+            val funnels = arguments["funnels"] as? kotlinx.serialization.json.JsonArray ?: return toolError("funnels must be an array, including [] for a fence.")
+            client.registerFunnelManifest(url, token, project, buildJsonObject { put("namespace", namespace); put("revision", revision); put("funnels", funnels) })
+        }
+        return when (outcome) {
+            is Outcome.Success -> toolText(outcome.value)
+            is Outcome.AuthError -> toolError("${outcome.message}. MCP admin opt-in, analytics:read and project access are required.")
+            is Outcome.ServerError -> toolError(outcome.message)
+        }
+    }
+
+    private suspend fun callDeleteFunnel(arguments: JsonObject): JsonObject {
+        val url = resolveUrl(arguments) ?: return toolError("QUIETMETRIX_URL must match this server's configured HTTPS origin.")
+        val token = resolveToken() ?: return toolError("QUIETMETRIX_TOKEN is not configured.")
+        val projectId = (arguments["project_id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            ?.takeIf { it.matches(Regex("^[A-Za-z0-9_-]+$")) }
+            ?: return toolError("A valid project_id is required; discover it with quietmetrix_list_projects.")
+        val key = (arguments["funnel_key"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            ?.takeIf { it.matches(Regex("^[a-z0-9_-]{1,64}$")) }
+            ?: return toolError("A valid funnel_key is required; discover it with quietmetrix_list_funnels.")
+        return when (val outcome = client.deleteFunnel(url, token, projectId, key)) {
+            is Outcome.Success -> toolText(outcome.value)
+            is Outcome.AuthError -> toolError("${outcome.message}. An admin must enable MCP admin access in Settings; an analytics:read token and existing project access are required.")
+            is Outcome.ServerError -> toolError(outcome.message)
         }
     }
 

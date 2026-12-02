@@ -8,6 +8,8 @@
  */
 
 require_once __DIR__ . '/../src/funnelCounterAnalyze.php';
+require_once __DIR__ . '/../src/funnelSteps.php';
+require_once __DIR__ . '/../src/routes/funnels.php';
 
 $failures = 0;
 function check(string $label, $expected, $actual): void {
@@ -53,14 +55,20 @@ check('drop_rate step1', 0.5, $result['steps'][1]['drop_rate']);
 $result = funnelCounterAnalyze(steps(2), [cell(1, 40), cell(2, 10)]);
 check('overall_conversion', 0.25, $result['overall_conversion']);
 
-// --- a step never reached counts as zero ------------------------------------------------------
+// --- absent cells may be privacy-suppressed, so counts and rates are unavailable --------------
 $result = funnelCounterAnalyze(steps(3), [cell(1, 10)]);
-check('unreached steps are zero', [10, 0, 0], array_column($result['steps'], 'count'));
-check('overall_conversion when never converted', 0.0, $result['overall_conversion']);
+check('absent steps are unavailable', [10, null, null], array_column($result['steps'], 'count'));
+check('conversion is unavailable', null, $result['overall_conversion']);
+check('drop-off is unavailable', null, $result['steps'][1]['dropped']);
+check('count states distinguish reportable and unavailable', ['reported', 'unavailable', 'unavailable'], array_column($result['steps'], 'count_state'));
+$funnel = ['funnel_key' => 'f', 'name' => 'f', 'count_mode' => 'actor', 'identity_scope' => 'session', 'correlation_property' => null];
+$envelope = funnelResultsEnvelope($funnel, 3600, [], '2026-01-01', '2026-01-02', $result, false);
+check('response state is unavailable', 'unavailable', $envelope['state']);
+check('response keeps unavailable conversion null', null, $envelope['overall_conversion']);
 
 // --- an out-of-range step index is ignored ----------------------------------------------------
 $result = funnelCounterAnalyze(steps(2), [cell(1, 10), cell(5, 3)]);
-check('out-of-range cell ignored', [10, 0], array_column($result['steps'], 'count'));
+check('out-of-range cell ignored', [10, null], array_column($result['steps'], 'count'));
 
 // --- no timing or breakdown data is available from counters ------------------------------------
 $result = funnelCounterAnalyze(steps(2), [cell(1, 5)]);
@@ -76,9 +84,9 @@ check('counted_by attempt', 'install attempt', funnelCounterAnalyze(steps(1), []
 
 // --- an empty step list produces an empty, zeroed result ------------------------------------------
 $result = funnelCounterAnalyze([], [cell(1, 10)]);
-check('empty steps: entered', 0, $result['entered']);
-check('empty steps: converted', 0, $result['converted']);
-check('empty steps: overall_conversion', 0.0, $result['overall_conversion']);
+check('empty steps: entered', null, $result['entered']);
+check('empty steps: converted', null, $result['converted']);
+check('empty steps: overall_conversion', null, $result['overall_conversion']);
 check('empty steps: steps list', [], $result['steps']);
 
 echo "\n";

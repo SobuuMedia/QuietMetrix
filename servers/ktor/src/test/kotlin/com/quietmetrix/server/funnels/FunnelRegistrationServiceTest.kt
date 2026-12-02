@@ -16,8 +16,17 @@ import kotlin.test.assertTrue
 class FunnelRegistrationServiceTest {
 
     private fun freshRepo(): Pair<FunnelRepository, Long> {
-        val db = Database.connect("jdbc:h2:mem:funnelreg_${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1", "org.h2.Driver", "sa", "")
-        transaction(db) { SchemaUtils.create(Users, Projects, Funnels, com.quietmetrix.server.persistence.tables.FunnelDefinitionRevisions) }
+        val postgresUrl = System.getenv("QM_FUNNEL_TEST_POSTGRES_URL")
+        val db = if (postgresUrl == null) {
+            Database.connect("jdbc:h2:mem:funnelreg_${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1", "org.h2.Driver", "sa", "")
+        } else {
+            val schema = "test_" + java.util.UUID.randomUUID().toString().replace("-", "")
+            val user = System.getenv("QM_FUNNEL_TEST_POSTGRES_USER") ?: "postgres"
+            val password = System.getenv("QM_FUNNEL_TEST_POSTGRES_PASSWORD") ?: ""
+            java.sql.DriverManager.getConnection(postgresUrl, user, password).use { it.createStatement().use { statement -> statement.execute("CREATE SCHEMA $schema") } }
+            Database.connect(postgresUrl + if (postgresUrl.contains("?")) "&currentSchema=$schema" else "?currentSchema=$schema", "org.postgresql.Driver", user, password)
+        }
+        transaction(db) { SchemaUtils.create(Users, Projects, Funnels, com.quietmetrix.server.persistence.tables.FunnelDefinitionRevisions, com.quietmetrix.server.persistence.tables.FunnelManifests) }
         UserRepository(db).create("admin@test.com", "password")
         val projectRepo = ProjectRepository(db)
         val apiKey = projectRepo.create("demo", null, 1L)
@@ -34,6 +43,127 @@ class FunnelRegistrationServiceTest {
     ) = FunnelDefinition(funnelKey = key, name = "Signup", steps = steps)
 
     @Test
+    fun `fence waits for a running registration before archive and stale registrations cannot restore`() {
+        val (repo, project) = freshRepo()
+        val service = FunnelRegistrationService(repo)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val old = pool.submit {
+                repo.withLockedProject(project) {
+                    entered.countDown()
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    service.registerManifest(project, listOf(definition("retired")), "sobuu", 6)
+                }
+            }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val fence = pool.submit<RevisionedRegistrationResult> { service.registerManifest(project, emptyList(), "sobuu", 7) }
+            kotlin.test.assertFailsWith<java.util.concurrent.TimeoutException> { fence.get(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            release.countDown()
+            old.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals(7L, fence.get(5, java.util.concurrent.TimeUnit.SECONDS).acceptedRevision)
+            assertTrue(repo.archive(project, "retired"))
+            assertTrue(service.registerManifest(project, listOf(definition("retired")), "sobuu", 6).stale)
+            assertEquals(null, repo.findByKey(project, "retired"))
+        } finally { release.countDown(); pool.shutdownNow() }
+    }
+
+    @Test
+    fun `concurrent fences do not lower accepted revision and failed transaction rolls back`() {
+        val (repo, project) = freshRepo()
+        val service = FunnelRegistrationService(repo)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val newer = pool.submit {
+                repo.withLockedProject(project) {
+                    entered.countDown()
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    service.registerManifest(project, emptyList(), "sobuu", 9)
+                }
+            }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val older = pool.submit<RevisionedRegistrationResult> { service.registerManifest(project, emptyList(), "sobuu", 8) }
+            kotlin.test.assertFailsWith<java.util.concurrent.TimeoutException> { older.get(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            release.countDown()
+            newer.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            val result = older.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertTrue(result.stale)
+            assertEquals(9L, result.acceptedRevision)
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                repo.withLockedProject(project) {
+                    service.registerManifest(project, listOf(definition("rollback")), "sobuu", 10)
+                    error("simulate failed write")
+                }
+            }
+            assertEquals(9L, repo.manifestStatus(project).single().revision)
+            assertEquals(null, repo.findByKey(project, "rollback"))
+        } finally { release.countDown(); pool.shutdownNow() }
+    }
+
+    @Test
+    fun `legacy fence blocks payloads missing revision metadata`() {
+        val (repo, project) = freshRepo()
+        val service = FunnelRegistrationService(repo)
+        assertEquals(listOf("retired"), service.registerManifest(project, listOf(definition("retired")), null, null).result.registered)
+        assertEquals(1L, service.registerManifest(project, emptyList(), "legacy", 1).acceptedRevision)
+        assertTrue(repo.archive(project, "retired"))
+        for ((namespace, revision) in listOf(null to null, "sobuu" to null, null to 0L, "" to 0L, "legacy" to 0L)) {
+            val result = service.registerManifest(project, listOf(definition("retired")), namespace, revision)
+            assertTrue(result.stale)
+            assertEquals(1L, result.acceptedRevision)
+            assertEquals(null, repo.findByKey(project, "retired"))
+        }
+    }
+
+    @Test
+    fun `isolated twenty funnel migration fences retires restores and enforces capacity`() {
+        val (repo, project) = freshRepo()
+        val service = FunnelRegistrationService(repo)
+        val oldKeys = listOf("password_recovery", "reading_abandonment", "account_deletion", "first_run_activation", "returning_session_to_progress") + (1..15).map { "existing_$it" }
+        assertEquals(20, service.registerManifest(project, oldKeys.map { definition(it) }, "sobuu", 6).result.registered.size)
+        for (key in oldKeys.slice(3..4)) repo.update(project, key, "Locked", null, null, null, lock = true)
+        val locked = service.registerManifest(project, oldKeys.slice(3..4).map { definition(it) }, "other", 1)
+        assertEquals(oldKeys.slice(3..4), locked.result.skippedLocked)
+        service.registerManifest(project, emptyList(), "sobuu", 7)
+        service.registerManifest(project, emptyList(), "legacy", 1)
+        assertEquals(20, repo.countActive(project))
+        oldKeys.take(5).forEach { assertTrue(repo.archive(project, it)) }
+        assertEquals(15, repo.countActive(project))
+        for ((ns, rev) in listOf("sobuu" to 6L, "legacy" to 0L, null to null)) {
+            assertTrue(service.registerManifest(project, listOf(definition("password_recovery")), ns, rev).stale)
+        }
+        val finalKeys = oldKeys.drop(3) + listOf("external_library_import", "feedback_submission", "streak_reminder_activation")
+        val result = service.registerManifest(project, finalKeys.map { definition(it) }, "sobuu", 8)
+        assertEquals(20, result.result.registered.size)
+        assertEquals(20, repo.countActive(project))
+        val restored = repo.findByKey(project, "first_run_activation")!!
+        assertEquals("sdk", restored.source)
+        assertEquals(false, restored.locked)
+        assertEquals(listOf(6, 8), repo.history(project, "first_run_activation").map { it.revision })
+        val partial = service.registerManifest(project, listOf(definition("twenty_first")), "sobuu", 9)
+        assertTrue("twenty_first" in partial.result.rejected)
+        assertEquals(9L, partial.acceptedRevision)
+        assertTrue(service.registerManifest(project, emptyList(), "sobuu", 9).stale)
+    }
+
+    @Test
+    fun `SDK restore cannot replace a historical snapshot from another namespace`() {
+        val (repo, project) = freshRepo()
+        val service = FunnelRegistrationService(repo)
+        service.registerManifest(project, listOf(definition("retired")), "first", 8)
+        assertTrue(repo.archive(project, "retired"))
+        val changed = definition("retired", threeStepReplacement())
+        val outcome = service.registerManifest(project, listOf(changed), "other", 8)
+        assertTrue("retired" in outcome.result.rejected)
+        assertEquals(8L, outcome.acceptedRevision)
+        assertEquals(null, repo.findByKey(project, "retired"))
+        assertEquals(2, repo.history(project, "retired").single().steps.size)
+    }
+
+    @Test
     fun `registers a brand-new funnel with source sdk`() {
         val (repo, pid) = freshRepo()
         val service = FunnelRegistrationService(repo)
@@ -46,6 +176,21 @@ class FunnelRegistrationServiceTest {
         val stored = repo.findByKey(pid, "signup")!!
         assertEquals("sdk", stored.source)
         assertEquals(false, stored.locked)
+    }
+
+    @Test
+    fun `manifest revision is used for each SDK funnel regardless of prior definition revisions`() {
+        val (repo, pid) = freshRepo()
+        val service = FunnelRegistrationService(repo)
+        service.register(pid, listOf(definition(), definition(key = "other")))
+        service.register(pid, listOf(definition(steps = threeStepReplacement())))
+
+        val result = service.register(pid, listOf(definition(), definition(key = "other")), sdkRevision = 6)
+
+        assertEquals(listOf("signup", "other"), result.registered)
+        assertEquals(6, repo.findByKey(pid, "signup")!!.revision)
+        assertEquals(6, repo.findByKey(pid, "other")!!.revision)
+        assertEquals(2, repo.findRevision(pid, "signup", 6)!!.steps.size)
     }
 
     @Test

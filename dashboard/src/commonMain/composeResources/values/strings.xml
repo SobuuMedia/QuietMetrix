@@ -123,7 +123,7 @@
     <!-- Empty / loading states -->
     <string name="state_no_data">No data yet.</string>
     <string name="state_no_events">No events yet.</string>
-    <string name="state_no_transitions">No screen transitions yet.</string>
+    <string name="state_no_transitions">No reportable screen transitions yet. Data may be hidden by the privacy threshold.</string>
     <string name="state_no_retention">No retention data yet.</string>
     <string name="state_waiting_live">Waiting for events…</string>
     <string name="state_no_projects">No projects yet — create one below.</string>
@@ -315,7 +315,7 @@
     <string name="funnel_kpi_completed">Made it to the end</string>
     <string name="funnel_kpi_success_rate">Success rate</string>
     <string name="funnel_card_steps">Steps</string>
-    <string name="funnel_no_entrants">No entrants in this range.</string>
+    <string name="funnel_no_entrants">Funnel results are unavailable. Steps with no data may be hidden by the privacy threshold.</string>
     <string name="funnel_delete_confirm_title">Archive funnel</string>
     <string name="funnel_delete_confirm_body">Archive "%1$s"? After SDK refresh, new entries stop. Existing attempts can finish within their original window. Historical counts are retained.</string>
     <string name="funnel_editor_cancel">Cancel</string>
@@ -607,9 +607,10 @@
     <string name="overview_empty_setup_step3_title">3. Open your app</string>
     <string name="overview_empty_setup_step3_body">Open your app on a device, simulator, or browser — QuietMetrix starts tracking automatically.</string>
     <string name="overview_empty_setup_waiting">Waiting for your first event…</string>
-    <string name="overview_empty_setup_code_install_kotlin">implementation("com.quietmetrix:quietmetrix-sdk:0.4.0")</string>
+    <string name="overview_empty_setup_code_install_kotlin">implementation("io.github.sobuumedia:quietmetrix-sdk:%1$s")</string>
+    <string name="overview_empty_setup_version_unavailable">Replace &lt;latest-version&gt; with the latest release from github.com/SobuuMedia/QuietMetrix/releases.</string>
     <string name="overview_empty_setup_code_init_kotlin">QuietMetrix.init(QuietMetrixConfig(\n    trackingEndpoint = "https://your-server.com/api/v1",\n    apiKey = "qm_ak_your_api_key",\n))</string>
-    <string name="overview_empty_setup_code_install_swift">.package(url: "https://github.com/sobuumedia/quietmetrix-sdk-swift", from: "0.4.0")</string>
+    <string name="overview_empty_setup_code_install_swift">./gradlew :quietmetrix-sdk:assembleQuietMetrixXCFramework</string>
     <string name="overview_empty_setup_code_init_swift">QuietMetrix.shared.initialize(config: QuietMetrixConfig(\n    trackingEndpoint: "https://your-server.com/api/v1",\n    apiKey: "qm_ak_your_api_key"\n))</string>
     <string name="overview_empty_setup_code_install_js">npm install @sobuumedia/quietmetrix-sdk</string>
     <string name="overview_empty_setup_code_init_js">import { init } from "@sobuumedia/quietmetrix-sdk";\n\ninit({\n    trackingEndpoint: "https://your-server.com/api/v1",\n    apiKey: "qm_ak_your_api_key",\n});</string>
@@ -631,7 +632,7 @@
     <string name="flow_copy_scope">Project: %1$s · Range: %2$s · Platform: %3$s</string>
     <string name="flow_exit_label">Left the app</string>
     <string name="flow_after_screen">After %1$s · %2$s transitions seen</string>
-    <string name="flow_caption">Click a screen to keep following. “Left the app” marks an exit.</string>
+    <string name="flow_caption">Percentages use reportable transitions only; other paths may be hidden for privacy. Click a screen to keep following. “Left the app” marks an exit.</string>
     <string name="flow_state_empty_path">Pick a screen above to see where people go next.</string>
 
     <!-- Flow screen (Task 23): Countries/Platforms/Device types 3-card row -->
@@ -819,7 +820,7 @@
     <string name="overview_filter_coverage">Only recorded measures for this selection are shown. Unsupported measures remain unavailable.</string>
     <string name="ask_selection">Selected context: %1$s</string>
     <string name="settings_mcp_admin_title">Allow MCP admin actions</string>
-    <string name="settings_mcp_admin_detail">Allow your analytics-read access tokens to create and edit experiments and funnels in projects they can access. Off by default. Tokens cannot change this setting or manage users, tokens, or deletions. Turning it off blocks subsequent writes.</string>
+    <string name="settings_mcp_admin_detail">Allow your analytics-read access tokens to create and edit experiments and funnels, and archive funnels in projects they can access. Off by default. Tokens cannot change this setting or manage users, tokens, or experiment deletions. Turning it off blocks subsequent writes.</string>
     <string name="project_activity_unavailable">Activity unavailable</string>
     <string name="login_show_password">Show password</string>
     <string name="login_hide_password">Hide password</string>
@@ -1003,4 +1004,8 @@
     <string name="exp_created_at">Created</string>
     <string name="exp_created_by">Created by</string>
     <string name="exp_created_via">Creation method</string>
+    <string name="funnel_scroll_left">Scroll funnels left</string>
+    <string name="funnel_scroll_right">Scroll funnels right</string>
+    <string name="funnel_sdk_edit_note">SDK funnels are evaluated from the definitions in your app. Update the app’s definition when changing steps, the conversion window, or counting rules. Saving locks this definition against SDK registration updates.</string>
+    <string name="funnel_delete_sdk_confirm_body">Archive "%1$s"? Historical counts are retained. The app can register this SDK funnel again when its definition changes.</string>
 </resources>

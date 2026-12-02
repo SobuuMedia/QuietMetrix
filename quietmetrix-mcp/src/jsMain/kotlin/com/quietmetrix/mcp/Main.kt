@@ -31,6 +31,14 @@ private fun nodeEnv(): Map<String, String> {
 private class KtorHttpAdapter : HttpClient {
     private val client = KtorHttpClient()
 
+    override suspend fun delete(url: String, headers: Map<String, String>): HttpResponse {
+        val response = client.request(url) {
+            method = HttpMethod.Delete
+            headers.forEach { (k, v) -> header(k, v) }
+        }
+        return HttpResponse(response.status.value, response.bodyAsText())
+    }
+
     override suspend fun get(url: String, headers: Map<String, String>): HttpResponse {
         val response = client.request(url) {
             method = HttpMethod.Get

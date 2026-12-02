@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +99,7 @@ import com.quietmetrix.dashboard.resources.overview_empty_setup_step2_title
 import com.quietmetrix.dashboard.resources.overview_empty_setup_step3_body
 import com.quietmetrix.dashboard.resources.overview_empty_setup_step3_title
 import com.quietmetrix.dashboard.resources.overview_empty_setup_title
+import com.quietmetrix.dashboard.resources.overview_empty_setup_version_unavailable
 import com.quietmetrix.dashboard.resources.overview_empty_setup_waiting
 import com.quietmetrix.dashboard.resources.overview_error_ai_nap_body
 import com.quietmetrix.dashboard.resources.overview_error_ai_nap_title
@@ -1434,8 +1436,10 @@ private enum class SetupLanguage { Kotlin, Swift, JavaScript }
  * loop.
  */
 @Composable
-internal fun SetupInstructionsSection(modifier: Modifier = Modifier) {
+internal fun SetupInstructionsSection(modifier: Modifier = Modifier, loadSdkVersion: suspend () -> String? = ::fetchPublishedSdkVersion) {
     var language by remember { mutableStateOf(SetupLanguage.Kotlin) }
+    var version by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(loadSdkVersion) { version = loadSdkVersion() }
 
     DashboardCard(modifier = modifier) {
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1460,11 +1464,14 @@ internal fun SetupInstructionsSection(modifier: Modifier = Modifier) {
                 Text(stringResource(Res.string.overview_empty_setup_step1_title), style = MaterialTheme.typography.titleSmall)
                 SetupCodeBlock(
                     when (language) {
-                        SetupLanguage.Kotlin -> stringResource(Res.string.overview_empty_setup_code_install_kotlin)
+                        SetupLanguage.Kotlin -> stringResource(Res.string.overview_empty_setup_code_install_kotlin, version ?: "<latest-version>")
                         SetupLanguage.Swift -> stringResource(Res.string.overview_empty_setup_code_install_swift)
                         SetupLanguage.JavaScript -> stringResource(Res.string.overview_empty_setup_code_install_js)
                     },
                 )
+                if (language == SetupLanguage.Kotlin && version == null) {
+                    Text(stringResource(Res.string.overview_empty_setup_version_unavailable), style = MaterialTheme.typography.bodySmall)
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

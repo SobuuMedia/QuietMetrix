@@ -20,17 +20,15 @@
  * addition (the counters table's day column is already there; counterReadCells just collapses
  * it today), the others are gone for good under aggregate-only ingest.
  *
- * Revision note: cells are not filtered by the funnel manifest's rev dim here -- funnels
- * currently have no per-row stored revision to filter against server-side, so a funnel
- * redefinition (different step count) blends old and new depth counts under the same step
- * index. Acceptable for now; flagged rather than silently wrong.
+ * The caller filters cells by funnel key and revision. An absent cell is unavailable: it may
+ * have no contributions or be hidden by the privacy threshold.
  */
 function funnelCounterAnalyze(array $steps, array $cells, string $countMode = 'actor'): array {
     if (empty($steps)) {
         return [
-            'entered' => 0,
-            'converted' => 0,
-            'overall_conversion' => 0.0,
+            'entered' => null,
+            'converted' => null,
+            'overall_conversion' => null,
             'median_total_ms' => null,
             'steps' => [],
             'breakdown' => null,
@@ -39,11 +37,11 @@ function funnelCounterAnalyze(array $steps, array $cells, string $countMode = 'a
         ];
     }
 
-    $counts = array_fill(0, count($steps), 0);
+    $counts = array_fill(0, count($steps), null);
     foreach ($cells as $cellRow) {
         $index = ($cellRow['step'] ?? 0) - 1;
         if ($index >= 0 && $index < count($steps)) {
-            $counts[$index] += (int)($cellRow['n'] ?? 0);
+            $counts[$index] = ($counts[$index] ?? 0) + (int)($cellRow['n'] ?? 0);
         }
     }
 
@@ -54,16 +52,18 @@ function funnelCounterAnalyze(array $steps, array $cells, string $countMode = 'a
     foreach ($steps as $i => $step) {
         $count = $counts[$i];
         $previousCount = $i === 0 ? $entered : $counts[$i - 1];
+        $dropped = $previousCount !== null && $count !== null ? $previousCount - $count : null;
         $stepResults[] = [
             'key' => $step['key'],
             'name' => $step['name'] ?? null,
             'count' => $count,
+            'count_state' => $count === null ? 'unavailable' : 'reported',
             'conversion_from_entry' => funnelCounterSafeDiv($count, $entered),
             // The entry step has no previous step; 0 is deliberate so clients do not display
             // a misleading "100% from previous" on an empty funnel.
-            'conversion_from_previous' => $i === 0 ? 0.0 : funnelCounterSafeDiv($count, $previousCount),
-            'dropped' => $previousCount - $count,
-            'drop_rate' => $i === 0 ? 0.0 : funnelCounterSafeDiv($previousCount - $count, $previousCount),
+            'conversion_from_previous' => $i === 0 && $count !== null ? 0.0 : funnelCounterSafeDiv($count, $previousCount),
+            'dropped' => $dropped,
+            'drop_rate' => $i === 0 && $count !== null ? 0.0 : funnelCounterSafeDiv($dropped, $previousCount),
             'median_ms_from_previous' => null,
             'p90_ms_from_previous' => null,
         ];
@@ -85,6 +85,6 @@ function funnelCounterCountedBy(string $countMode): string {
     return $countMode === 'attempt' ? 'install attempt' : 'install';
 }
 
-function funnelCounterSafeDiv(int $numerator, int $denominator): float {
-    return $denominator === 0 ? 0.0 : $numerator / $denominator;
+function funnelCounterSafeDiv(?int $numerator, ?int $denominator): ?float {
+    return $numerator === null || $denominator === null || $denominator <= 0 ? null : $numerator / $denominator;
 }

@@ -123,7 +123,7 @@
     <!-- Empty / loading states -->
     <string name="state_no_data">Aún no hay datos.</string>
     <string name="state_no_events">Aún no hay eventos.</string>
-    <string name="state_no_transitions">Aún no hay transiciones de pantalla.</string>
+    <string name="state_no_transitions">Aún no hay transiciones de pantalla visibles. Los datos pueden estar ocultos por el umbral de privacidad.</string>
     <string name="state_no_retention">Aún no hay datos de retención.</string>
     <string name="state_waiting_live">Esperando eventos…</string>
     <string name="state_no_projects">Aún no hay proyectos: crea uno abajo.</string>
@@ -309,7 +309,7 @@
     <string name="funnel_kpi_completed">Llegaron al final</string>
     <string name="funnel_kpi_success_rate">Tasa de éxito</string>
     <string name="funnel_card_steps">Pasos</string>
-    <string name="funnel_no_entrants">No hay entradas en este rango.</string>
+    <string name="funnel_no_entrants">Los resultados del embudo no están disponibles. Los pasos sin datos pueden estar ocultos por el umbral de privacidad.</string>
     <string name="funnel_delete_confirm_title">Archivar embudo</string>
     <string name="funnel_delete_confirm_body">¿Archivar "%1$s"? Tras actualizar el SDK, no habrá nuevas entradas. Los intentos existentes pueden finalizar en su plazo original. Se conservan los resultados históricos.</string>
     <string name="funnel_editor_cancel">Cancelar</string>
@@ -567,9 +567,10 @@
     <string name="overview_empty_setup_step3_title">3. Abre tu app</string>
     <string name="overview_empty_setup_step3_body">Abre tu app en un dispositivo, simulador o navegador — QuietMetrix empieza a registrar automáticamente.</string>
     <string name="overview_empty_setup_waiting">Esperando tu primer evento…</string>
-    <string name="overview_empty_setup_code_install_kotlin">implementation("com.quietmetrix:quietmetrix-sdk:0.4.0")</string>
+    <string name="overview_empty_setup_code_install_kotlin">implementation("io.github.sobuumedia:quietmetrix-sdk:%1$s")</string>
+    <string name="overview_empty_setup_version_unavailable">Sustituye &lt;latest-version&gt; por la última versión de github.com/SobuuMedia/QuietMetrix/releases.</string>
     <string name="overview_empty_setup_code_init_kotlin">QuietMetrix.init(QuietMetrixConfig(\n    trackingEndpoint = "https://your-server.com/api/v1",\n    apiKey = "qm_ak_your_api_key",\n))</string>
-    <string name="overview_empty_setup_code_install_swift">.package(url: "https://github.com/sobuumedia/quietmetrix-sdk-swift", from: "0.4.0")</string>
+    <string name="overview_empty_setup_code_install_swift">./gradlew :quietmetrix-sdk:assembleQuietMetrixXCFramework</string>
     <string name="overview_empty_setup_code_init_swift">QuietMetrix.shared.initialize(config: QuietMetrixConfig(\n    trackingEndpoint: "https://your-server.com/api/v1",\n    apiKey: "qm_ak_your_api_key"\n))</string>
     <string name="overview_empty_setup_code_install_js">npm install @sobuumedia/quietmetrix-sdk</string>
     <string name="overview_empty_setup_code_init_js">import { init } from "@sobuumedia/quietmetrix-sdk";\n\ninit({\n    trackingEndpoint: "https://your-server.com/api/v1",\n    apiKey: "qm_ak_your_api_key",\n});</string>
@@ -591,7 +592,7 @@
     <string name="flow_copy_scope">Proyecto: %1$s · Periodo: %2$s · Plataforma: %3$s</string>
     <string name="flow_exit_label">Salió de la app</string>
     <string name="flow_after_screen">Después de %1$s · %2$s transiciones vistas</string>
-    <string name="flow_caption">Haz clic en una pantalla para seguir el rastro. «Salió de la app» marca una salida.</string>
+    <string name="flow_caption">Los porcentajes usan solo las transiciones visibles; otras rutas pueden estar ocultas por privacidad. Elige una pantalla para continuar. «Salió de la app» marca una salida.</string>
     <string name="flow_state_empty_path">Elige una pantalla arriba para ver a dónde van después.</string>
 
     <!-- Flow screen (Task 23): Countries/Platforms/Device types 3-card row -->
@@ -779,7 +780,7 @@
     <string name="overview_filter_coverage">Solo se muestran las métricas registradas para esta selección. Las métricas no compatibles no están disponibles.</string>
     <string name="ask_selection">Contexto seleccionado: %1$s</string>
     <string name="settings_mcp_admin_title">Permitir acciones de administrador por MCP</string>
-    <string name="settings_mcp_admin_detail">Permite que tus tokens con lectura de analíticas creen y editen experimentos y embudos en sus proyectos accesibles. Desactivado de forma predeterminada. No permite cambiar este ajuste, gestionar usuarios o tokens ni eliminar datos. Desactivarlo bloquea las escrituras posteriores.</string>
+    <string name="settings_mcp_admin_detail">Permite que tus tokens con lectura de analíticas creen y editen experimentos y embudos, y archiven embudos en sus proyectos accesibles. Desactivado de forma predeterminada. No permite cambiar este ajuste, gestionar usuarios o tokens ni eliminar experimentos. Desactivarlo bloquea las escrituras posteriores.</string>
     <string name="project_activity_unavailable">Actividad no disponible</string>
     <string name="login_show_password">Mostrar contraseña</string>
     <string name="login_hide_password">Ocultar contraseña</string>
@@ -963,4 +964,8 @@
     <string name="exp_created_at">Creado</string>
     <string name="exp_created_by">Creado por</string>
     <string name="exp_created_via">Método de creación</string>
+    <string name="funnel_scroll_left">Desplazar embudos a la izquierda</string>
+    <string name="funnel_scroll_right">Desplazar embudos a la derecha</string>
+    <string name="funnel_sdk_edit_note">Los embudos del SDK se evalúan con las definiciones de tu aplicación. Actualiza la definición de la aplicación al cambiar los pasos, el plazo de conversión o las reglas de recuento. Al guardar, se bloquean las actualizaciones de esta definición por el SDK.</string>
+    <string name="funnel_delete_sdk_confirm_body">¿Archivar "%1$s"? Se conservan los resultados históricos. La aplicación puede registrar de nuevo este embudo del SDK cuando cambie su definición.</string>
 </resources>
