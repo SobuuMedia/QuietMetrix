@@ -52,7 +52,9 @@ internal class FileBasedPersistentStore(private val prefix: String) : Persistent
 
     override fun set(key: String, value: String) {
         val destination = pathFor(key)
-        val temporary = "$destination.tmp"
+        // Concurrent writers must not share a temporary file before the atomic replacement.
+        val suffix = kotlin.random.Random.nextBytes(16).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        val temporary = "$destination.$suffix.tmp"
         val file = fopen(temporary, "wb") ?: error("Could not open QuietMetrix state file")
         try {
             val bytes = value.encodeToByteArray()

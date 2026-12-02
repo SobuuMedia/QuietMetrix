@@ -2,6 +2,7 @@
 
 This release updates the SDK for the experiment workspace and named variants.
 
+- Prevents concurrent Linux and Windows state writes from sharing a temporary file.
 - Adds `resolveNamedExperiment`, `observeNamedExperiment`, and explicit rendered-exposure
   tracking for two to five named variants through the schema-3 configuration endpoint.
 - Adds Compose `NamedExperimentVariants`, with a safe fallback while configuration is pending,
