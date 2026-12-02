@@ -20,6 +20,11 @@ import platform.posix.mkdir
 import platform.windows.MOVEFILE_REPLACE_EXISTING
 import platform.windows.MOVEFILE_WRITE_THROUGH
 import platform.windows.MoveFileExW
+import platform.windows.GetLastError
+import platform.windows.CreateMutexW
+import platform.windows.WaitForSingleObject
+import platform.windows.ReleaseMutex
+import platform.windows.CloseHandle
 
 internal actual fun createPersistentStore(prefix: String): PersistentStore = FileBasedPersistentStore(prefix)
 
@@ -36,7 +41,24 @@ internal class FileBasedPersistentStore(private val prefix: String) : Persistent
 
     private fun pathFor(key: String) = "$dir\\$prefix$key"
 
-    override fun get(key: String): String? {
+    private inline fun <T> withStoreLock(block: () -> T): T {
+        // Windows cannot reliably replace a destination while another thread or process uses it.
+        val mutex = CreateMutexW(null, 0, "Local\\QuietMetrixPersistentStore")
+            ?: error("Could not create QuietMetrix state lock (Windows error ${GetLastError()})")
+        try {
+            val result = WaitForSingleObject(mutex, 0xFFFFFFFFu).toInt()
+            check(result == 0 || result == 0x80) { "Could not acquire QuietMetrix state lock (Windows error ${GetLastError()})" }
+            try {
+                return block()
+            } finally {
+                ReleaseMutex(mutex)
+            }
+        } finally {
+            CloseHandle(mutex)
+        }
+    }
+
+    override fun get(key: String): String? = withStoreLock {
         val file = fopen(pathFor(key), "rb") ?: run {
             check(errno == ENOENT) { "Could not read QuietMetrix state file" }
             return null
@@ -55,7 +77,7 @@ internal class FileBasedPersistentStore(private val prefix: String) : Persistent
         }
     }
 
-    override fun set(key: String, value: String) {
+    override fun set(key: String, value: String) = withStoreLock {
         val destination = pathFor(key)
         // Concurrent writers must not share a temporary file before the atomic replacement.
         val suffix = kotlin.random.Random.nextBytes(16).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
@@ -72,11 +94,12 @@ internal class FileBasedPersistentStore(private val prefix: String) : Persistent
         }
         check(MoveFileExW(temporary, destination,
             (MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH).toUInt()) != 0) {
-            "Could not replace QuietMetrix state file"
+            "Could not replace QuietMetrix state file (Windows error ${GetLastError()})"
         }
     }
 
-    override fun remove(key: String) {
+    override fun remove(key: String) = withStoreLock {
         platform.posix.remove(pathFor(key))
+        Unit
     }
 }
